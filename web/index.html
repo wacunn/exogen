@@ -1,0 +1,2899 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EXO-GEN V120 | 120-Dimensional Alien Face Generator & Inversion Engine</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        obsidian: '#060a0f',
+                        panel: '#0b121b',
+                        panelLight: '#111b27',
+                        borderSci: '#1b2b3d',
+                        cyanGlow: '#38bdf8',
+                        amberGlow: '#f59e0b',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom Sci-Fi Scrollbars & Sliders */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #060a0f;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #1e3348;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #38bdf8;
+        }
+
+        input[type="range"].exo-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 4px;
+            background: #162433;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type="range"].exo-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #f59e0b;
+            border: 2px solid #060a0f;
+            box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);
+            cursor: pointer;
+            transition: transform 0.1s ease, background 0.15s ease;
+        }
+        input[type="range"].exo-slider::-webkit-slider-thumb:hover {
+            transform: scale(1.25);
+            background: #38bdf8;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+        }
+        input[type="range"].exo-slider::-moz-range-thumb {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #f59e0b;
+            border: 2px solid #060a0f;
+            cursor: pointer;
+        }
+
+        .sci-grid-bg {
+            background-image: 
+                radial-gradient(circle at 50% 45%, rgba(22, 48, 74, 0.35) 0%, rgba(6, 10, 15, 0.98) 72%),
+                linear-gradient(rgba(56, 189, 248, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(56, 189, 248, 0.03) 1px, transparent 1px);
+            background-size: 100% 100%, 36px 36px, 36px 36px;
+        }
+
+        .scanline {
+            background: linear-gradient(to bottom, transparent 50%, rgba(56, 189, 248, 0.025) 51%);
+            background-size: 100% 4px;
+            pointer-events: none;
+        }
+
+        @keyframes pulseSlow {
+            0%, 100% { opacity: 0.55; }
+            50% { opacity: 1; }
+        }
+        .animate-pulse-slow {
+            animation: pulseSlow 2.6s ease-in-out infinite;
+        }
+
+        #viewportContainer, #viewportContainer canvas {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+    </style>
+</head>
+<body class="bg-obsidian text-slate-200 font-sans antialiased min-h-screen flex flex-col overflow-x-hidden selection:bg-cyanGlow/30 selection:text-cyan-200">
+
+    <!-- Top Navigation Header -->
+    <header class="border-b border-borderSci bg-panel/95 backdrop-blur-md sticky top-0 z-40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <div class="w-8 h-8 rounded-lg bg-cyanGlow/10 border border-cyanGlow/40 flex items-center justify-center text-cyanGlow shadow-[0_0_12px_rgba(56,189,248,0.25)]">
+                <!-- Alien Bio-Node SVG Icon -->
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M12 2C7 2 4 6.5 4 11.5C4 16.5 8 21.5 12 22C16 21.5 20 16.5 20 11.5C20 6.5 17 2 12 2Z" stroke-linecap="round"/>
+                    <ellipse cx="8.8" cy="11.5" rx="2.1" ry="1.2" transform="rotate(20 8.8 11.5)" fill="currentColor"/>
+                    <ellipse cx="15.2" cy="11.5" rx="2.1" ry="1.2" transform="rotate(-20 15.2 11.5)" fill="currentColor"/>
+                    <path d="M10.5 16.5H13.5" stroke-linecap="round"/>
+                </svg>
+            </div>
+            <div>
+                <div class="flex items-center gap-2">
+                    <h1 class="text-sm sm:text-base font-semibold tracking-wider text-slate-100 uppercase">EXO-GEN <span class="text-cyanGlow font-mono">V120</span></h1>
+                    <span class="hidden sm:inline-block text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyanGlow/10 text-cyanGlow border border-cyanGlow/30">120D LATENT MANIFOLD</span>
+                </div>
+                <p class="text-[11px] text-slate-400 font-mono">Procedural Xenomorphology Studio &bull; Inversion &amp; City Population Engine</p>
+            </div>
+        </div>
+
+        <!-- Primary Action Bar -->
+        <div class="flex flex-wrap items-center gap-2">
+            <button id="btnRandomize" class="px-3 py-1.5 rounded-lg bg-panelLight hover:bg-cyanGlow/15 border border-borderSci hover:border-cyanGlow/50 text-xs font-medium text-slate-200 transition flex items-center gap-1.5 cursor-pointer">
+                <svg class="w-3.5 h-3.5 text-cyanGlow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="m18 2 4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="m18 14 4 4-4 4"/></svg>
+                Random Citizen
+            </button>
+            <button id="btnOpenInvert" class="px-3 py-1.5 rounded-lg bg-amberGlow/15 hover:bg-amberGlow/25 border border-amberGlow/40 text-xs font-medium text-amber-300 transition flex items-center gap-1.5 cursor-pointer">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                Invert Image &rarr; 120D
+            </button>
+            <button id="btnOpenCity" class="px-3 py-1.5 rounded-lg bg-panelLight hover:bg-cyanGlow/15 border border-borderSci hover:border-cyanGlow/50 text-xs font-medium text-slate-200 transition flex items-center gap-1.5 cursor-pointer">
+                <svg class="w-3.5 h-3.5 text-cyanGlow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+                City Registry
+            </button>
+            <button id="btnOpenAPI" class="px-3 py-1.5 rounded-lg bg-panelLight hover:bg-cyanGlow/15 border border-borderSci hover:border-cyanGlow/50 text-xs font-medium text-slate-200 transition flex items-center gap-1.5 cursor-pointer">
+                <svg class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                API / Vector
+            </button>
+            <button id="btnExportOBJ" class="px-3 py-1.5 rounded-lg bg-cyanGlow/15 hover:bg-cyanGlow/25 border border-cyanGlow/40 text-xs font-medium text-cyan-200 transition flex items-center gap-1.5 cursor-pointer">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Export .OBJ
+            </button>
+        </div>
+    </header>
+
+    <!-- Main 3-Column Workstation -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-[calc(100vh-57px)]">
+
+        <!-- LEFT COLUMN: Species Presets, Morphing, Photoreal Synthesis & Telemetry -->
+        <aside class="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-borderSci bg-panel flex flex-col max-h-none lg:max-h-[calc(100vh-57px)] overflow-y-auto">
+            <!-- Active Citizen Card -->
+            <div class="p-3.5 border-b border-borderSci">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-[10px] font-mono uppercase tracking-widest text-slate-400">Active Specimen</span>
+                    <span id="citizenSeedBadge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-panelLight border border-borderSci text-cyanGlow">ID: EXO-0001</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
+                    <div class="bg-obsidian/80 border border-borderSci rounded-lg p-2">
+                        <div class="text-slate-500 text-[9px] uppercase">Latent Norm ||v||</div>
+                        <div id="metricNorm" class="text-cyanGlow font-semibold text-xs mt-0.5">0.000</div>
+                    </div>
+                    <div class="bg-obsidian/80 border border-borderSci rounded-lg p-2">
+                        <div class="text-slate-500 text-[9px] uppercase">Mesh Vertices</div>
+                        <div id="metricVerts" class="text-amberGlow font-semibold text-xs mt-0.5">7,057</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Species Archetypes -->
+            <div class="p-3.5 border-b border-borderSci">
+                <h2 class="text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-2.5 flex items-center justify-between">
+                    <span>Latent Bookmarks</span>
+                    <span class="text-[10px] text-slate-500">Unified 120D Space</span>
+                </h2>
+                <div id="archetypeGrid" class="grid grid-cols-2 gap-1.5 mb-2.5">
+                    <!-- Populated via JS -->
+                </div>
+                <button id="btnSameSpecies" class="w-full py-1.5 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-[11px] font-mono text-emerald-300 transition flex items-center justify-center gap-1.5 cursor-pointer" title="Keep current species macro-traits, randomize individual nose, ears, lips, jaw & face identity">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    New Individual (Same Species)
+                </button>
+            </div>
+
+            <!-- Latent Space Interpolation (Morphing / Breeding) -->
+            <div class="p-3.5 border-b border-borderSci">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Latent Morph Blender</h2>
+                    <span id="morphPctLabel" class="text-[10px] font-mono text-amberGlow">0%</span>
+                </div>
+                <p class="text-[11px] text-slate-400 mb-2.5">Lock Specimen A and B, then interpolate continuously across all 120 dimensions.</p>
+                <div class="flex gap-2 mb-2.5">
+                    <button id="btnLockA" class="flex-1 py-1.5 px-2 rounded-lg bg-panelLight hover:bg-cyanGlow/15 border border-borderSci text-[11px] font-mono text-slate-300 transition cursor-pointer">
+                        Set Slot A
+                    </button>
+                    <button id="btnLockB" class="flex-1 py-1.5 px-2 rounded-lg bg-panelLight hover:bg-amberGlow/15 border border-borderSci text-[11px] font-mono text-slate-300 transition cursor-pointer">
+                        Set Slot B
+                    </button>
+                </div>
+                <input id="morphSlider" type="range" min="0" max="100" value="0" class="w-full exo-slider">
+                <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+                    <span id="slotALabel">Slot A: EXO-VOSS-01</span>
+                    <span id="slotBLabel">Slot B: ARCH-KRALL</span>
+                </div>
+            </div>
+
+            <!-- Photorealistic VFX Synthesis (Gemini Image-to-Image) -->
+            <div class="p-3.5 border-b border-borderSci">
+                <div class="flex items-center justify-between mb-1.5">
+                    <h2 class="text-[11px] font-mono uppercase tracking-wider text-cyanGlow">Photoreal VFX Render</h2>
+                    <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyanGlow/10 text-cyanGlow border border-cyanGlow/30">AI SYNTH</span>
+                </div>
+                <p class="text-[11px] text-slate-400 mb-2.5">Synthesize a cinema-grade photoreal portrait locked to your exact 3D silhouette &amp; 120D traits, then test round-trip inversion.</p>
+                <button id="btnSynthesizePhoto" class="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-cyan-600/80 to-sky-500/80 hover:from-cyan-500 hover:to-sky-400 text-white text-xs font-medium shadow-lg shadow-cyan-950/50 transition flex items-center justify-center gap-2 cursor-pointer">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                    Render Photoreal Portrait
+                </button>
+                <div id="synthPreviewBox" class="hidden mt-3 rounded-lg overflow-hidden border border-borderSci bg-obsidian">
+                    <div id="synthLoading" class="hidden p-6 flex flex-col items-center justify-center gap-2 text-center">
+                        <div class="w-6 h-6 border-2 border-cyanGlow border-t-transparent rounded-full animate-spin"></div>
+                        <span class="text-[11px] font-mono text-cyanGlow">Synthesizing Dermal Subsurface...</span>
+                    </div>
+                    <img id="synthImg" class="hidden w-full h-auto object-cover" alt="Photoreal Alien Render">
+                    <div id="synthActions" class="hidden p-2 flex gap-1.5 bg-panelLight border-t border-borderSci">
+                        <button id="btnRoundTripInvert" class="flex-1 py-1 px-2 rounded bg-amberGlow/20 hover:bg-amberGlow/30 border border-amberGlow/40 text-[10px] font-mono text-amber-300 cursor-pointer">
+                            Invert Back to 120D
+                        </button>
+                        <a id="btnDownloadSynth" download="exogen-render.png" class="py-1 px-2.5 rounded bg-panel hover:bg-slate-800 border border-borderSci text-[10px] font-mono text-slate-300 cursor-pointer">
+                            Save
+                        </a>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live 120D Telemetry Matrix -->
+            <div class="p-3.5 flex-1">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-[11px] font-mono uppercase tracking-wider text-slate-400">120D Latent Telemetry</h2>
+                    <button id="btnResetVector" class="text-[10px] font-mono text-slate-400 hover:text-cyanGlow underline cursor-pointer">Zero All</button>
+                </div>
+                <div id="telemetryReadout" class="font-mono text-[10px] leading-relaxed text-cyan-300/75 bg-obsidian border border-borderSci rounded-lg p-2.5 max-h-40 overflow-y-auto break-all">
+                    <!-- Live compact vector readout -->
+                </div>
+            </div>
+        </aside>
+
+        <!-- CENTER COLUMN: Real-Time 3D Procedural Viewport -->
+        <section class="lg:col-span-5 relative sci-grid-bg flex flex-col min-h-[460px] lg:min-h-[calc(100vh-57px)] overflow-hidden">
+            <!-- Subtle Scanline Overlay -->
+            <div class="scanline absolute inset-0 z-10"></div>
+
+            <!-- Top Viewport HUD -->
+            <div class="absolute top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
+                <div class="bg-panel/80 backdrop-blur-md border border-borderSci rounded-lg px-2.5 py-1.5 pointer-events-auto flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse-slow"></span>
+                    <span class="text-[10px] font-mono text-slate-300 uppercase tracking-wider">PBR 3D Manifold Active</span>
+                </div>
+                <div class="flex items-center gap-1.5 pointer-events-auto">
+                    <button id="btnToggleWireframe" class="px-2 py-1 rounded-md bg-panel/80 hover:bg-panelLight border border-borderSci text-[10px] font-mono text-slate-300 transition cursor-pointer">Wireframe</button>
+                    <button id="btnToggleAutoSpin" class="px-2 py-1 rounded-md bg-panel/80 hover:bg-panelLight border border-borderSci text-[10px] font-mono text-cyanGlow transition cursor-pointer">Auto-Orbit: ON</button>
+                </div>
+            </div>
+
+            <!-- 3D WebGL Canvas Container -->
+            <div id="viewportContainer" class="flex-1 w-full h-full relative cursor-grab active:cursor-grabbing">
+                <!-- Three.js Renderer inserts canvas here -->
+            </div>
+
+            <!-- Bottom Camera & Lighting Control Dock -->
+            <div class="absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+                <div class="bg-panel/85 backdrop-blur-md border border-borderSci rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 pointer-events-auto shadow-xl">
+                    <span class="text-[10px] font-mono text-slate-400 mr-1 hidden sm:inline">VIEW:</span>
+                    <button data-cam="front" class="cam-preset-btn px-2 py-1 rounded bg-panelLight hover:bg-cyanGlow/20 border border-borderSci text-[10px] font-mono text-slate-200 cursor-pointer">0&deg; Front</button>
+                    <button data-cam="threeQuarter" class="cam-preset-btn px-2 py-1 rounded bg-panelLight hover:bg-cyanGlow/20 border border-borderSci text-[10px] font-mono text-slate-200 cursor-pointer">35&deg; 3/4</button>
+                    <button data-cam="profile" class="cam-preset-btn px-2 py-1 rounded bg-panelLight hover:bg-cyanGlow/20 border border-borderSci text-[10px] font-mono text-slate-200 cursor-pointer">90&deg; Profile</button>
+                    <button data-cam="low" class="cam-preset-btn px-2 py-1 rounded bg-panelLight hover:bg-cyanGlow/20 border border-borderSci text-[10px] font-mono text-slate-200 cursor-pointer">Hero</button>
+                </div>
+                <div class="bg-panel/85 backdrop-blur-md border border-borderSci rounded-xl px-2.5 py-1.5 flex items-center gap-2 pointer-events-auto shadow-xl">
+                    <span class="text-[10px] font-mono text-slate-400">LIGHT:</span>
+                    <select id="lightingSelect" class="bg-obsidian border border-borderSci rounded text-[10px] font-mono text-cyanGlow px-1.5 py-0.5 outline-none cursor-pointer">
+                        <option value="studio">Bio-Lab Studio</option>
+                        <option value="cyber">Neon Rim</option>
+                        <option value="xenon">Harsh Xenon</option>
+                        <option value="abyss">Abyssal Biolum</option>
+                    </select>
+                </div>
+            </div>
+        </section>
+
+        <!-- RIGHT COLUMN: 120-Dimensional Categorized Slider Rack -->
+        <aside class="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-borderSci bg-panel flex flex-col max-h-none lg:max-h-[calc(100vh-57px)]">
+            <!-- Header & Search Filter -->
+            <div class="p-3 border-b border-borderSci bg-panelLight/50">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-xs font-mono font-semibold uppercase tracking-wider text-slate-200">120-Dimensional Control Matrix</h2>
+                    <span id="visibleDimCount" class="text-[10px] font-mono text-cyanGlow">120 / 120 Dims</span>
+                </div>
+                <div class="flex gap-2">
+                    <div class="relative flex-1">
+                        <input id="dimSearchInput" type="text" placeholder="Filter 120 dimensions (e.g. eye, horn, biolum)..." class="w-full bg-obsidian border border-borderSci focus:border-cyanGlow rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 outline-none">
+                        <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    </div>
+                    <button id="btnMutateSmall" title="Subtle 12% mutation" class="px-2.5 py-1.5 rounded-lg bg-panelLight hover:bg-amberGlow/20 border border-borderSci hover:border-amberGlow/50 text-[11px] font-mono text-amber-300 transition cursor-pointer">
+                        &plusmn;Mutate
+                    </button>
+                </div>
+            </div>
+
+            <!-- Scrollable 8-Category Accordion of 120 Sliders -->
+            <div id="sliderRack" class="flex-1 overflow-y-auto p-3 space-y-2.5">
+                <!-- Dynamically populated with 8 categories x 15 dimensions = 120 sliders -->
+            </div>
+        </aside>
+    </main>
+
+    <!-- MODAL 1: INVERSION ENGINE (Image -> 120D Vector) -->
+    <div id="modalInvert" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-panel border border-borderSci rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div class="px-5 py-3.5 border-b border-borderSci flex items-center justify-between bg-panelLight/60">
+                <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-amberGlow"></span>
+                    <h3 class="text-sm font-mono font-semibold uppercase tracking-wider text-slate-100">Latent Inversion Engine (Image &rarr; 120D)</h3>
+                </div>
+                <button class="close-modal text-slate-400 hover:text-white p-1 cursor-pointer">&times;</button>
+            </div>
+            <div class="p-5 overflow-y-auto space-y-4">
+                <p class="text-xs text-slate-300 leading-relaxed">
+                    Upload any alien face image or snapshot the 3D viewport. EXO-GEN runs a <span class="text-cyanGlow font-mono">real analysis-by-synthesis 3D render-loss optimizer</span> (100% offline-capable) plus optional Gemini Vision initialization when an API key is configured, and reports the actual measured pixel similarity.
+                </p>
+
+                <!-- Dropzone -->
+                <label id="invertDropzone" class="block border-2 border-dashed border-borderSci hover:border-amberGlow/60 rounded-xl p-6 text-center cursor-pointer transition bg-obsidian/60">
+                    <input id="invertFileInput" type="file" accept="image/*" class="hidden">
+                    <div id="invertUploadPrompt">
+                        <svg class="w-8 h-8 mx-auto text-amberGlow/80 mb-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                        <div class="text-xs font-medium text-slate-200">Click to upload an alien face image (PNG, JPG, WEBP)</div>
+                        <div class="text-[11px] text-slate-500 mt-1">Or capture current 3D viewport to test round-trip inversion</div>
+                    </div>
+                    <img id="invertPreviewImg" class="hidden max-h-52 mx-auto rounded-lg border border-borderSci" alt="Target for Inversion">
+                </label>
+
+                <!-- Status & Accuracy Readout -->
+                <div id="invertStatusBox" class="hidden bg-obsidian border border-borderSci rounded-xl p-3.5 space-y-2">
+                    <div class="flex items-center justify-between text-xs font-mono">
+                        <span id="invertStatusText" class="text-cyanGlow">Analyzing cranial &amp; dermal topology...</span>
+                        <span id="invertConfidence" class="text-amberGlow"></span>
+                    </div>
+                    <div class="w-full bg-panelLight h-1.5 rounded-full overflow-hidden">
+                        <div id="invertProgress" class="bg-gradient-to-r from-cyanGlow to-amberGlow h-full w-0 transition-all duration-300"></div>
+                    </div>
+                    <p id="invertSummaryNotes" class="text-[11px] text-slate-400 font-mono"></p>
+                </div>
+
+                <div class="flex flex-wrap justify-between items-center gap-2 pt-2">
+                    <button id="btnCaptureViewportInvert" class="px-3 py-2 rounded-lg bg-panelLight hover:bg-slate-800 border border-borderSci text-xs font-mono text-slate-300 cursor-pointer">
+                        Use Current 3D Snapshot
+                    </button>
+                    <div class="flex gap-2">
+                        <button class="close-modal px-4 py-2 rounded-lg bg-panelLight hover:bg-slate-800 border border-borderSci text-xs text-slate-300 cursor-pointer">Cancel</button>
+                        <button id="btnRunInversion" disabled class="px-4 py-2 rounded-lg bg-amberGlow/85 hover:bg-amberGlow disabled:opacity-40 text-obsidian font-semibold text-xs transition cursor-pointer">
+                            Invert to 120D Vector
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 2: CITY POPULATION REGISTRY -->
+    <div id="modalCity" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-panel border border-borderSci rounded-2xl max-w-5xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div class="px-5 py-3.5 border-b border-borderSci flex flex-wrap items-center justify-between gap-2 bg-panelLight/60">
+                <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-cyanGlow"></span>
+                    <h3 class="text-sm font-mono font-semibold uppercase tracking-wider text-slate-100">City Population Generator &amp; Registry</h3>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <input id="citySeedInput" type="text" value="NEO-CITY-01" title="Deterministic City Seed" class="w-28 bg-obsidian border border-borderSci focus:border-cyanGlow rounded-lg px-2 py-1 text-xs font-mono text-slate-200 outline-none">
+                    <select id="cityDistrictSelect" class="bg-obsidian border border-borderSci rounded-lg px-2.5 py-1 text-xs font-mono text-cyanGlow outline-none">
+                        <option value="cohort">Current Species Cohort (Unique Individuals)</option>
+                        <option value="mixed" selected>Cosmopolitan Metropolis (All Latent Space)</option>
+                        <option value="spire">High Spire (Elongated / Bioluminescent)</option>
+                        <option value="abyss">Abyssal Docks (Amphibian / Tendrils)</option>
+                        <option value="chitin">Chitin Quarter (Armored / Multi-Eye)</option>
+                        <option value="horned">Basalt Reach (Horned / Predatory)</option>
+                    </select>
+                    <button id="btnGenCityBatch" class="px-3 py-1 rounded-lg bg-cyanGlow/20 hover:bg-cyanGlow/30 border border-cyanGlow/50 text-xs font-mono text-cyan-200 cursor-pointer">
+                        Generate New Block (12)
+                    </button>
+                    <button id="btnExportCityJSON" class="px-3 py-1 rounded-lg bg-panelLight hover:bg-slate-800 border border-borderSci text-xs font-mono text-slate-300 cursor-pointer">
+                        Export 1,000 Citizens (.JSON)
+                    </button>
+                    <button class="close-modal text-slate-400 hover:text-white p-1 ml-1 cursor-pointer">&times;</button>
+                </div>
+            </div>
+            <div class="p-4 overflow-y-auto flex-1">
+                <p class="text-xs text-slate-400 mb-3">
+                    Every citizen is deterministically generated from a unique seed in the 120D latent space (supporting millions of non-repeating faces). Click any citizen to load their exact 120D genome into the 3D workstation.
+                </p>
+                <div id="cityGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    <!-- Rendered citizen cards -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 3: API & 120D VECTOR INSPECTOR -->
+    <div id="modalAPI" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-panel border border-borderSci rounded-2xl max-w-3xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div class="px-5 py-3.5 border-b border-borderSci flex items-center justify-between bg-panelLight/60">
+                <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                    <h3 class="text-sm font-mono font-semibold uppercase tracking-wider text-slate-100">Programmatic API &amp; 120D Genome Encoding</h3>
+                </div>
+                <button class="close-modal text-slate-400 hover:text-white p-1 cursor-pointer">&times;</button>
+            </div>
+            <div class="p-5 overflow-y-auto space-y-4">
+                <!-- Standalone Gemini API Key Configuration -->
+                <div class="bg-obsidian/80 border border-borderSci rounded-xl p-3.5">
+                    <div class="flex items-center justify-between mb-1.5">
+                        <label for="apiKeyInput" class="text-xs font-mono uppercase text-amberGlow">Gemini API Key (Optional &mdash; Standalone / GitHub Pages)</label>
+                        <span id="apiKeyStatus" class="text-[10px] font-mono text-slate-400">Not set (Offline Mode)</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 mb-2">Required only for AI Photoreal VFX Synthesis &amp; Vision-assisted inversion when running outside Gemini Canvas. Stored locally in your browser's <code class="text-slate-300">localStorage</code>.</p>
+                    <div class="flex gap-2">
+                        <input id="apiKeyInput" type="password" placeholder="AIzaSy..." class="flex-1 bg-panel border border-borderSci focus:border-cyanGlow rounded-lg px-3 py-1.5 font-mono text-xs text-slate-200 outline-none">
+                        <button id="btnSaveApiKey" class="px-3 py-1.5 rounded-lg bg-amberGlow/20 hover:bg-amberGlow/30 border border-amberGlow/40 text-xs font-mono text-amber-200 cursor-pointer">Save Key</button>
+                        <button id="btnClearApiKey" class="px-2.5 py-1.5 rounded-lg bg-panelLight hover:bg-slate-800 border border-borderSci text-xs font-mono text-slate-400 cursor-pointer">Clear</button>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <label class="text-xs font-mono uppercase text-slate-400">Compact 120D Float Vector (JSON)</label>
+                        <div class="flex gap-2">
+                            <button id="btnCopyVector" class="px-2.5 py-1 rounded bg-cyanGlow/15 hover:bg-cyanGlow/25 border border-cyanGlow/40 text-[11px] font-mono text-cyan-200 cursor-pointer">Copy JSON</button>
+                            <button id="btnApplyVector" class="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-[11px] font-mono text-emerald-300 cursor-pointer">Apply Edited Vector</button>
+                        </div>
+                    </div>
+                    <textarea id="apiVectorTextarea" rows="5" class="w-full bg-obsidian border border-borderSci focus:border-cyanGlow rounded-xl p-3 font-mono text-[11px] text-cyan-200 outline-none"></textarea>
+                </div>
+
+                <div>
+                    <label class="text-xs font-mono uppercase text-slate-400 block mb-1.5">Runtime JavaScript API (<code class="text-emerald-400">window.ExoGenAPI</code>)</label>
+                    <pre class="bg-obsidian border border-borderSci rounded-xl p-3.5 font-mono text-[11px] text-slate-300 overflow-x-auto leading-relaxed"><code>// 1. Get or Set exact 120-dimensional latent vector (Float32Array / Array[120], range -1..1)
+const v120 = ExoGenAPI.getVector();
+ExoGenAPI.setVector(v120);
+
+// 2. Deterministically generate a whole city of 10,000 unique alien citizens
+const city = ExoGenAPI.generateCityVectors(10000, "metropolis-seed-42", "mixed");
+
+// 3. Interpolate between any two citizens in 120D space
+const child = ExoGenAPI.interpolate(city[0].vector, city[1].vector, 0.5);
+ExoGenAPI.setVector(child);
+
+// 4. Invert an image (base64 dataURL) back to 120D latent coordinates
+const inverted = await ExoGenAPI.invertImageBase64(dataUrl);
+
+// 5. Export the current 3D alien head as a Wavefront .OBJ mesh
+ExoGenAPI.exportOBJ();</code></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Toast Notification Container -->
+    <div id="toastContainer" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- MAIN APPLICATION SCRIPT -->
+    <script>
+    (function() {
+        'use strict';
+
+        // =========================================================================
+        // 1. 120-DIMENSIONAL LATENT SPACE DEFINITION (8 Categories x 15 Dims = 120)
+        // =========================================================================
+        const CATEGORIES = [
+            {
+                id: 'cranial',
+                name: '01. Cranium & Face Shape',
+                color: 'text-cyan-400',
+                dims: [
+                    'Cranial Elongation', 'Occipital Crest', 'Sagittal Ridge', 'Face / Temporal Width', 'Face Length',
+                    'Crown Tapering', 'Skull Asymmetry', 'Parietal Bulge', 'Cranial Ridges', 'Vault Height',
+                    'Occipital Protrusion', 'Forehead Slope', 'Forehead Height', 'Temple Hollowing', 'Facial Robustness'
+                ]
+            },
+            {
+                id: 'orbital',
+                name: '02. Eyes, Brows & Orbits',
+                color: 'text-sky-400',
+                dims: [
+                    'Primary Eye Size', 'Inter-Orbital Spacing', 'Orbital Depth', 'Canthal Tilt (Slant)', 'Secondary Eye Pair',
+                    'Tertiary Ocellus', 'Pupil Slit Ratio', 'Iris Luminescence', 'Sclera Darkness', 'Brow Ridge Overhang',
+                    'Brow Height', 'Brow Arch', 'Compound Faceting', 'Eye Protrusion', 'Under-Eye Tear Trough'
+                ]
+            },
+            {
+                id: 'nasal',
+                name: '03. Nose & Olfactory Anatomy',
+                color: 'text-teal-400',
+                dims: [
+                    'Nose Bridge Height', 'Nostril Slit Width', 'Olfactory Pit Depth', 'Snout Projection', 'Septum Hang',
+                    'Breathing Gills', 'Nose Length', 'Nose Bridge Width', 'Nose Tip Upturn', 'Nose Tip Projection',
+                    'Bridge Bump / Aquiline', 'Nostril Wing Flare', 'Nose Tip Width', 'Nasal Crest', 'Nasolabial Fold'
+                ]
+            },
+            {
+                id: 'mandibular',
+                name: '04. Mouth, Jaw & Cheeks',
+                color: 'text-amber-400',
+                dims: [
+                    'Jaw Width', 'Chin Projection', 'Mandible Split / Cleft', 'Upper Lip Fullness', 'Mouth Width',
+                    'Mouth Corner Slant', 'Cheekbone Prominence', 'Cheekbone Height', 'Cheek Hollow / Fullness', 'Jaw Angle (Gonial)',
+                    'Lower Lip Fullness', 'Chin Width', 'Chin Height', 'Philtrum Depth', 'Neck Thickness'
+                ]
+            },
+            {
+                id: 'appendages',
+                name: '05. Ears, Horns & Appendages',
+                color: 'text-orange-400',
+                dims: [
+                    'Ear Size', 'Ear Pointiness (Elfin)', 'Ear Flare (Protrusion)', 'Ear Height', 'Ear Lobe Length',
+                    'Ear Swept Frill', 'Cranial Horn Size', 'Horn Curvature', 'Brow Horns', 'Jaw Tendril Density',
+                    'Tendril Length', 'Acoustic Fin Taper', 'Cheek Spines', 'Crest Serration', 'Lateral Flanges'
+                ]
+            },
+            {
+                id: 'epidermal',
+                name: '06. Skin Sculpting & Micro-Detail',
+                color: 'text-emerald-400',
+                dims: [
+                    'Dermal Scale Density', 'Chitinous Plating', 'Skin Furrow / Age', 'Vascular Veining', 'Pore Roughness',
+                    'Nodule Scatter', 'Scar / Callus Relief', 'Subdermal Ridges', 'Wrinkle Frequency', 'Specular Wetness',
+                    'Iridescent Sheen', 'Metallic Luster', 'Subsurface Warmth', 'Clearcoat Gloss', 'Armor Segmentation'
+                ]
+            },
+            {
+                id: 'pigmentation',
+                name: '07. Pigmentation & Chromatics',
+                color: 'text-indigo-400',
+                dims: [
+                    'Base Skin Hue', 'Base Saturation', 'Base Luminance', 'Mottling Hue Shift', 'Mottling Contrast',
+                    'Spot / Freckle Density', 'Dorsal-Ventral Grad', 'Orbital Shadowing', 'Lip Pigmentation', 'Vein Tint Shift',
+                    'Chitin Darkness', 'Undertone Warmth', 'Stripe Frequency', 'Camouflage Noise', 'Albinism / Melanism'
+                ]
+            },
+            {
+                id: 'biolum',
+                name: '08. Bioluminescence & Eigen-Identity',
+                color: 'text-fuchsia-400',
+                dims: [
+                    'Biolum Intensity', 'Biolum Hue', 'Forehead Glyph Density', 'Cheek Biolum Lines', 'Neck Pulse Veins',
+                    'Biolum Pulse Speed', 'Eigen-Identity 1', 'Eigen-Identity 2', 'Eigen-Identity 3', 'Eigen-Identity 4',
+                    'Eigen-Identity 5', 'Eigen-Identity 6', 'Eigen-Identity 7', 'Eigen-Identity 8', 'Eigen-Identity 9'
+                ]
+            }
+        ];
+
+        // Indices representing "Individual Person Identity" (FaceGen-like anatomy) vs "Species Macro-Traits"
+        const INDIVIDUAL_IDENTITY_DIMS = new Set([
+            3, 4, 6, 11, 12, 13, 14,                     // Face width/length, asymmetry, forehead, robustness
+            15, 16, 17, 18, 25, 26, 29,                  // Eye size/spacing/slant, brow height/arch, tear trough
+            30, 31, 32, 34, 36, 37, 38, 39, 40, 41, 42, 44, // Full Nose anatomy & nasolabial folds
+            45, 46, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, // Full Mouth, Lips, Jaw, Chin, Cheeks, Neck
+            60, 62, 63, 64,                              // Individual ear size, flare, height, lobe
+            77, 79, 83,                                  // Age/furrows, pores, wrinkles
+            91, 92, 94, 95, 97, 98,                      // Individual complexion, freckles, lip/eye tone
+            111, 112, 113, 114, 115, 116, 117, 118, 119  // 9 Eigen-Identity harmonics
+        ]);
+
+        // Flatten 120 dimension metadata
+        const DIMENSIONS = [];
+        CATEGORIES.forEach((cat, cIdx) => {
+            cat.dims.forEach((name, dIdx) => {
+                DIMENSIONS.push({
+                    index: cIdx * 15 + dIdx,
+                    categoryId: cat.id,
+                    categoryName: cat.name,
+                    name: name
+                });
+            });
+        });
+
+        // Core 120D latent state vector (values in [-1.0, 1.0])
+        const latentVector = new Float32Array(120);
+        let slotAVector = new Float32Array(120);
+        let slotBVector = new Float32Array(120);
+        let currentCitizenId = 'EXO-0001';
+
+        // =========================================================================
+        // 2. DETERMINISTIC PRNG & SPECIES ARCHETYPES
+        // =========================================================================
+        function mulberry32(seed) {
+            let a = seed >>> 0;
+            return function() {
+                a |= 0; a = a + 0x6D2B79F5 | 0;
+                let t = Math.imul(a ^ a >>> 15, 1 | a);
+                t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+                return ((t ^ t >>> 14) >>> 0) / 4294967296;
+            };
+        }
+
+        function hashString(str) {
+            let h = 2166136261 >>> 0;
+            for (let i = 0; i < str.length; i++) {
+                h ^= str.charCodeAt(i);
+                h = Math.imul(h, 16777619);
+            }
+            return h >>> 0;
+        }
+
+        function generateSeededVector(seedStr, district = 'mixed') {
+            const rng = mulberry32(hashString(String(seedStr)));
+            const v = new Float32Array(120);
+            for (let i = 0; i < 120; i++) {
+                // Gaussian-like distribution via Box-Muller clamped to [-1, 1]
+                const u1 = Math.max(1e-6, rng());
+                const u2 = rng();
+                const z = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+                v[i] = Math.max(-1, Math.min(1, z * 0.48));
+            }
+            // Apply district/species biases so populations look cohesive yet infinitely varied
+            // Monotonic Hue Scale (v[90], v[106]): -1=0deg(Crimson), -0.5=78deg(Ochre/Olive), 0=157deg(Teal), 0.5=236deg(Cobalt), 1=315deg(Violet)
+            if (district === 'spire') {
+                v[0] = 0.5 + rng() * 0.45;   // Elongated cranium
+                v[19] = 0.3 + rng() * 0.65;  // Secondary eyes
+                v[60] = 0.1 + rng() * 0.45;  // Sleek pointed ears
+                v[61] = 0.45 + rng() * 0.45;
+                v[69] = 0.2 + rng() * 0.6;   // Subtle tendrils
+                v[90] = -0.08 + rng() * 0.28; // Cool teal / silver-cyan (145°..189°)
+                v[105] = 0.45 + rng() * 0.5; // High bioluminescence
+                v[106] = 0.05 + rng() * 0.25; // Cyan-aqua glow
+            } else if (district === 'abyss') {
+                v[15] = 0.35 + rng() * 0.5;  // Large eyes
+                v[60] = 0.35 + rng() * 0.55; // Finned ears
+                v[65] = 0.45 + rng() * 0.5;  // Swept acoustic frill
+                v[69] = 0.5 + rng() * 0.5;   // Jaw tendrils
+                v[70] = 0.4 + rng() * 0.55;  // Tendril length
+                v[84] = 0.5 + rng() * 0.45;  // Specular wetness
+                v[90] = 0.18 + rng() * 0.35; // Deep aquatic blue/indigo (185°..241°)
+                v[105] = 0.3 + rng() * 0.6;
+                v[106] = 0.15 + rng() * 0.35;
+            } else if (district === 'chitin') {
+                v[1] = 0.4 + rng() * 0.55;   // Occipital crest
+                v[19] = 0.55 + rng() * 0.45; // Multi-eye
+                v[23] = 0.5 + rng() * 0.45;  // Dark sclera
+                v[60] = -0.4 + rng() * 0.5;  // Subtle/armored ears
+                v[76] = 0.5 + rng() * 0.45;  // Chitin plating
+                v[86] = 0.25 + rng() * 0.55; // Metallic luster
+                v[90] = -0.62 + rng() * 0.42; // Bronze / olive / emerald (60°..126°)
+            } else if (district === 'horned') {
+                v[8] = 0.35 + rng() * 0.55;  // Cranial ridges (Klingon-like)
+                v[24] = 0.4 + rng() * 0.55;  // Heavy brow
+                v[60] = 0.1 + rng() * 0.45;  // Prominent ears
+                v[61] = 0.1 + rng() * 0.5;
+                v[66] = 0.45 + rng() * 0.55; // Cranial horns
+                v[67] = -0.4 + rng() * 1.1;  // Horn curvature
+                v[68] = 0.3 + rng() * 0.65;  // Brow horns
+                v[45] = 0.3 + rng() * 0.55;  // Wide jaw
+                v[90] = -0.96 + rng() * 0.24; // Crimson / basalt rust / ochre (6°..44°)
+                v[105] = 0.2 + rng() * 0.5;
+                v[106] = -0.90 + rng() * 0.22; // Ember orange-red biolum
+            }
+            return v;
+        }
+
+        // Generate a distinct individual "person" belonging to the exact same species as baseVec
+        function generateSameSpeciesIndividual(baseVec, seedStr) {
+            const rng = mulberry32(hashString(String(seedStr)));
+            const v = new Float32Array(120);
+            for (let i = 0; i < 120; i++) {
+                const u1 = Math.max(1e-6, rng());
+                const u2 = rng();
+                const z = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+                if (INDIVIDUAL_IDENTITY_DIMS.has(i)) {
+                    // Strong individual variation across noses, ears, lips, jaws, cheeks, brows & eigen-identity
+                    v[i] = Math.max(-1, Math.min(1, baseVec[i] * 0.35 + z * 0.46));
+                } else {
+                    // Keep species macro-traits cohesive with natural biological variance (±10%)
+                    v[i] = Math.max(-1, Math.min(1, baseVec[i] + z * 0.10));
+                }
+            }
+            return v;
+        }
+
+        const ARCHETYPES = [
+            { id: 'voss', label: 'Voss Envoy', desc: '4-Eye Bioluminescent', district: 'spire', seed: 'voss-prime-09' },
+            { id: 'krall', label: 'Krall Warlord', desc: 'Horned Basalt', district: 'horned', seed: 'krall-iron-77' },
+            { id: 'nyx', label: 'Nyx Pelagic', desc: 'Tendril Aquatic', district: 'abyss', seed: 'nyx-trench-14' },
+            { id: 'xith', label: 'Xith Chitin', desc: 'Armored Exoskeleton', district: 'chitin', seed: 'xith-hive-31' },
+            { id: 'aether', label: 'Aether Psion', desc: 'Vaulted Cranium', district: 'spire', seed: 'aether-mind-88' },
+            { id: 'drak', label: 'Drak Nomad', desc: 'Crested Reptilian', district: 'horned', seed: 'drak-dune-52' },
+        ];
+
+        // =========================================================================
+        // 3. THREE.JS 3D PROCEDURAL ALIEN HEAD ENGINE
+        // =========================================================================
+        let scene, camera, renderer, headGroup;
+        let headMesh, headGeo, headMat, hornMat;
+        let basePos, baseSpherical; // Cached unit sphere coords for ultra-fast morphing
+        let primaryEyes = [], secondaryEyes = [], tertiaryEye = null;
+        let hornMeshes = [], tendrilMeshes = [], finMeshes = [];
+        let keyLight, rimLight, fillLight, ambientLight;
+        let autoSpin = true;
+        let isDragging = false;
+        let prevPointer = { x: 0, y: 0 };
+        let targetRot = { x: 0.04, y: 0.0 };
+        let currentRot = { x: 0.04, y: 0.0 };
+        let targetCamZ = 3.55;
+        let currentCamZ = 3.55;
+        let clock = new THREE.Clock();
+
+        // Offscreen PBR Procedural Texture Canvases
+        const TEX_SIZE = 512;
+        const albedoCanvas = document.createElement('canvas');
+        const bumpCanvas = document.createElement('canvas');
+        const emissiveCanvas = document.createElement('canvas');
+        albedoCanvas.width = bumpCanvas.width = emissiveCanvas.width = TEX_SIZE;
+        albedoCanvas.height = bumpCanvas.height = emissiveCanvas.height = TEX_SIZE;
+
+        let albedoTex, bumpTex, emissiveTex, eyeTex;
+        let texUpdateTimer = null;
+
+        // Fast deterministic 3D pseudo-noise for organic micro-sculpting
+        function fastNoise3D(x, y, z) {
+            return Math.sin(x * 3.1 + Math.cos(y * 2.7)) * Math.cos(z * 2.9 + Math.sin(x * 2.3)) * 0.5 +
+                   Math.sin(x * 7.3 - z * 6.1) * Math.sin(y * 6.7 + x * 4.9) * 0.25 +
+                   Math.cos(x * 13.7 + y * 12.3 - z * 11.9) * 0.125;
+        }
+
+        function gaussian2D(x, y, cx, cy, sx, sy) {
+            const dx = (x - cx) / sx;
+            const dy = (y - cy) / sy;
+            return Math.exp(-0.5 * (dx * dx + dy * dy));
+        }
+
+        function initThreeScene() {
+            const container = document.getElementById('viewportContainer');
+            const w = container.clientWidth || 640;
+            const h = container.clientHeight || 540;
+
+            scene = new THREE.Scene();
+
+            camera = new THREE.PerspectiveCamera(36, w / h, 0.1, 100);
+            camera.position.set(0, 0.05, currentCamZ);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            renderer.setSize(w, h);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.18;
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            container.appendChild(renderer.domElement);
+
+            // Studio Three-Point + Rim Lighting
+            ambientLight = new THREE.AmbientLight(0x1b2b3d, 0.7);
+            scene.add(ambientLight);
+
+            keyLight = new THREE.DirectionalLight(0xdbeeff, 2.2);
+            keyLight.position.set(2.5, 3.0, 3.8);
+            scene.add(keyLight);
+
+            rimLight = new THREE.DirectionalLight(0x38bdf8, 2.6);
+            rimLight.position.set(-3.2, 1.8, -2.5);
+            scene.add(rimLight);
+
+            fillLight = new THREE.DirectionalLight(0xf59e0b, 0.9);
+            fillLight.position.set(3.2, -1.5, -1.8);
+            scene.add(fillLight);
+
+            // Initialize Procedural Textures
+            albedoTex = new THREE.CanvasTexture(albedoCanvas);
+            albedoTex.encoding = THREE.sRGBEncoding;
+            bumpTex = new THREE.CanvasTexture(bumpCanvas);
+            emissiveTex = new THREE.CanvasTexture(emissiveCanvas);
+            emissiveTex.encoding = THREE.sRGBEncoding;
+
+            headGroup = new THREE.Group();
+            scene.add(headGroup);
+
+            // Build High-Resolution Sculptable Head Bust Geometry (96 x 72 segments)
+            headGeo = new THREE.SphereGeometry(1, 96, 72);
+            const posAttr = headGeo.attributes.position;
+            const count = posAttr.count;
+            basePos = new Float32Array(count * 3);
+            baseSpherical = new Float32Array(count * 3); // [nx, ny, nz]
+
+            for (let i = 0; i < count; i++) {
+                const x = posAttr.getX(i);
+                const y = posAttr.getY(i);
+                const z = posAttr.getZ(i);
+                basePos[i * 3] = x;
+                basePos[i * 3 + 1] = y;
+                basePos[i * 3 + 2] = z;
+                const len = Math.hypot(x, y, z) || 1;
+                baseSpherical[i * 3] = x / len;
+                baseSpherical[i * 3 + 1] = y / len;
+                baseSpherical[i * 3 + 2] = z / len;
+            }
+
+            document.getElementById('metricVerts').textContent = count.toLocaleString();
+
+            headMat = new THREE.MeshPhysicalMaterial({
+                map: albedoTex,
+                bumpMap: bumpTex,
+                bumpScale: 0.032,
+                emissiveMap: emissiveTex,
+                emissive: new THREE.Color(0xffffff),
+                emissiveIntensity: 0.85,
+                roughness: 0.42,
+                metalness: 0.12,
+                clearcoat: 0.35,
+                clearcoatRoughness: 0.25,
+                reflectivity: 0.8
+            });
+
+            headMesh = new THREE.Mesh(headGeo, headMat);
+            headGroup.add(headMesh);
+
+            // Shared Horn & Spine Material (reused across updates to prevent GPU memory leaks)
+            hornMat = new THREE.MeshPhysicalMaterial({
+                color: new THREE.Color(0x2d241e),
+                roughness: 0.38,
+                metalness: 0.2,
+                clearcoat: 0.4
+            });
+
+            // Create Eye Rigs (Primary Pair, Secondary Pair, Tertiary Ocellus)
+            eyeTex = createEyeTexture(0.0, 0.5, 0.5, 0.0);
+            const eyeGeo = new THREE.SphereGeometry(0.11, 32, 24);
+            const createEyeMesh = () => {
+                const mat = new THREE.MeshPhysicalMaterial({
+                    map: eyeTex,
+                    roughness: 0.06,
+                    metalness: 0.1,
+                    clearcoat: 1.0,
+                    clearcoatRoughness: 0.04,
+                    emissive: new THREE.Color(0x112233),
+                    emissiveIntensity: 0.4
+                });
+                return new THREE.Mesh(eyeGeo, mat);
+            };
+
+            for (let i = 0; i < 2; i++) {
+                const e = createEyeMesh();
+                headGroup.add(e);
+                primaryEyes.push(e);
+            }
+            for (let i = 0; i < 2; i++) {
+                const e = createEyeMesh();
+                headGroup.add(e);
+                secondaryEyes.push(e);
+            }
+            tertiaryEye = createEyeMesh();
+            headGroup.add(tertiaryEye);
+
+            // Pointer & Touch Orbit Controls
+            const dom = renderer.domElement;
+            dom.addEventListener('pointerdown', (e) => {
+                isDragging = true;
+                autoSpin = false;
+                updateAutoSpinBtn();
+                prevPointer = { x: e.clientX, y: e.clientY };
+                dom.setPointerCapture(e.pointerId);
+            });
+            dom.addEventListener('pointermove', (e) => {
+                if (!isDragging) return;
+                const dx = e.clientX - prevPointer.x;
+                const dy = e.clientY - prevPointer.y;
+                targetRot.y += dx * 0.008;
+                targetRot.x = Math.max(-0.85, Math.min(0.85, targetRot.x + dy * 0.006));
+                prevPointer = { x: e.clientX, y: e.clientY };
+            });
+            dom.addEventListener('pointerup', (e) => {
+                isDragging = false;
+                try { dom.releasePointerCapture(e.pointerId); } catch (_) {}
+            });
+            dom.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                targetCamZ = Math.max(2.1, Math.min(5.5, targetCamZ + e.deltaY * 0.002));
+            }, { passive: false });
+
+            // Resize Handler
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function onWindowResize() {
+            const container = document.getElementById('viewportContainer');
+            if (!container || !renderer || !camera) return;
+            const w = container.clientWidth;
+            const h = container.clientHeight;
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+        }
+
+        // Procedural High-Detail Alien Eye Texture
+        function createEyeTexture(slitRatio, irisLum, scleraDark, faceting) {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 256;
+            const ctx = c.getContext('2d');
+
+            // Sclera base
+            const sc = Math.round(14 + (1 - scleraDark) * 140);
+            ctx.fillStyle = `rgb(${sc}, ${Math.min(255, sc + 8)}, ${Math.min(255, sc + 16)})`;
+            ctx.fillRect(0, 0, 256, 256);
+
+            const cx = 128, cy = 128;
+            // Iris gradient (monotonic non-wrapping hue scale matching bioluminescence)
+            const irisGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 78);
+            const hue = ((latentVector[106] + 1) * 0.5) * 315;
+            const lum = Math.round(28 + irisLum * 48);
+            irisGrad.addColorStop(0, `hsl(${hue}, 90%, ${Math.min(88, lum + 25)}%)`);
+            irisGrad.addColorStop(0.55, `hsl(${(hue + 25) % 360}, 80%, ${lum}%)`);
+            irisGrad.addColorStop(0.88, `hsl(${hue}, 70%, 14%)`);
+            irisGrad.addColorStop(1, 'rgba(0,0,0,0.95)');
+
+            ctx.beginPath();
+            ctx.arc(cx, cy, 78, 0, Math.PI * 2);
+            ctx.fillStyle = irisGrad;
+            ctx.fill();
+
+            // Radial iris fibers
+            ctx.strokeStyle = `hsla(${hue}, 100%, 75%, 0.25)`;
+            ctx.lineWidth = 1.2;
+            for (let a = 0; a < Math.PI * 2; a += Math.PI / 28) {
+                ctx.beginPath();
+                ctx.moveTo(cx + Math.cos(a) * 18, cy + Math.sin(a) * 18);
+                ctx.lineTo(cx + Math.cos(a) * 74, cy + Math.sin(a) * 74);
+                ctx.stroke();
+            }
+
+            // Compound insectoid faceting if active
+            if (faceting > 0.15) {
+                ctx.strokeStyle = `rgba(0, 0, 0, ${faceting * 0.65})`;
+                ctx.lineWidth = 1.2;
+                const step = 12;
+                for (let y = 40; y < 216; y += step) {
+                    for (let x = 40; x < 216; x += step) {
+                        ctx.beginPath();
+                        ctx.arc(x + ((y / step) % 2) * (step / 2), y, step * 0.45, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                }
+            }
+
+            // Pupil (round to vertical reptilian slit)
+            const pupilW = Math.max(6, 32 * (1 - slitRatio * 0.82));
+            const pupilH = 34 + slitRatio * 28;
+            ctx.fillStyle = '#020408';
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, pupilW, pupilH, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.encoding = THREE.sRGBEncoding;
+            return tex;
+        }
+
+        // =========================================================================
+        // 4. 120D MORPHING SOLVER (Real-Time Vertex & Appendage Sculpting)
+        // =========================================================================
+        function updateHeadGeometry() {
+            const v = latentVector;
+            const posAttr = headGeo.attributes.position;
+            const count = posAttr.count;
+
+            // 0-14: Cranium & Face Shape
+            const cranElong = v[0], occCrest = v[1], sagRidge = v[2], tempWidth = v[3], faceLen = v[4];
+            const crownTaper = v[5], skullAsym = v[6], parBulge = v[7], cranRidges = v[8], vaultH = v[9];
+            const occProt = v[10], foreSlope = v[11], foreHeight = v[12], tempHollow = v[13], robustness = v[14];
+
+            // 15-29: Eyes, Brows & Orbits
+            const eyeSize = v[15], eyeSpacing = v[16], orbDepth = v[17], eyeSlant = v[18], secEyes = v[19];
+            const tertEye = v[20], browOver = v[24], browHeight = v[25], browArch = v[26], tearTrough = v[29];
+
+            // 30-44: Detailed FaceGen-Style Nose & Olfactory Anatomy
+            const noseBridgeH = v[30], nostrilW = v[31], olfPit = v[32], snoutProj = v[33], septumHang = v[34];
+            const breathGills = v[35], noseLen = v[36], bridgeW = v[37], tipUp = v[38], tipProj = v[39];
+            const bridgeBump = v[40], nostrilFlare = v[41], tipWidth = v[42], noseCrest = v[43], nasolabial = v[44];
+
+            // 45-59: Mouth, Jaw & Cheeks
+            const jawW = v[45], chinProj = v[46], mandSplit = v[47], upperLip = v[48], mouthW = v[49];
+            const mouthSlant = v[50], cheekProm = v[51], cheekHeight = v[52], buccalHol = v[53], jawAngle = v[54];
+            const lowerLip = v[55], chinW = v[56], chinH = v[57], philtrum = v[58], neckThick = v[59];
+
+            // 73-74: Crest Serration & Lateral Flanges (sculpted directly into head mesh)
+            const crestSerr = v[73], latFlanges = v[74];
+
+            // 75-89: Epidermal macro-relief
+            const chitinPlate = v[76], furrowD = v[77], noduleScat = v[80], subRidges = v[82], wrinkleFreq = v[83], armorSeg = v[89];
+
+            // 111-119: Latent Eigen-Identity Harmonics
+            const e1 = v[111], e2 = v[112], e3 = v[113], e4 = v[114], e5 = v[115];
+            const e6 = v[116], e7 = v[117], e8 = v[118], e9 = v[119];
+
+            const eyeX = 0.28 + eyeSpacing * 0.085;
+            const eyeY = 0.11;
+            const secEyeActive = Math.max(0, (secEyes + 0.1) / 1.1);
+            const yScale = 1.06 + cranElong * 0.14 + faceLen * 0.11;
+            const neckStartY = -0.62 * yScale;
+
+            for (let i = 0; i < count; i++) {
+                let nx = baseSpherical[i * 3];
+                let ny = baseSpherical[i * 3 + 1];
+                let nz = baseSpherical[i * 3 + 2];
+
+                const absX = Math.abs(nx);
+                const frontMask = Math.max(0, nz);
+
+                // --- Base Anatomical Alien Bust Proportions ---
+                let x = nx * (0.76 + tempWidth * 0.12 + robustness * 0.05);
+                let y = ny * yScale;
+                let z = nz * (0.84 + occProt * 0.12 + robustness * 0.04);
+
+                // Cranial dome & vault (upper hemisphere)
+                if (ny > 0.05) {
+                    const topF = Math.pow(ny, 1.3);
+                    y += topF * (0.14 + vaultH * 0.24 + foreHeight * 0.10);
+                    x *= 1.0 + topF * (parBulge * 0.18 - crownTaper * 0.22);
+                    z -= topF * (foreSlope * 0.16);
+                    if (nz < 0) {
+                        z += nz * topF * (0.18 + cranElong * 0.28 + occProt * 0.2);
+                    }
+                    // Sagittal crest, occipital ridge & crest serration (v[73])
+                    const centerMask = Math.exp(-Math.pow(absX / 0.14, 2));
+                    const serrWave = crestSerr > 0.05 ? Math.max(0, Math.sin(nz * 22.0 + ny * 10.0)) * crestSerr * 0.085 : 0;
+                    const crestBoost = (sagRidge * 0.13 + occCrest * 0.14 * Math.max(0, -nz) + serrWave) * topF * centerMask;
+                    y += Math.max(-0.04, crestBoost);
+                    z += Math.max(-0.04, crestBoost * nz * 0.7);
+                    // Temple hollowing
+                    const tempMask = gaussian2D(absX, ny, 0.62, 0.34, 0.18, 0.18);
+                    x -= Math.sign(nx) * tempMask * tempHollow * 0.065;
+                    // Cranial bio-ridges (Klingon-like forehead/cranial ridges)
+                    if (Math.abs(cranRidges) > 0.05) {
+                        const ridgeWave = Math.sin(absX * 26.0 + ny * 8.0) * topF * cranRidges * 0.032;
+                        x += nx * ridgeWave;
+                        z += nz * ridgeWave;
+                    }
+                }
+
+                // Lateral Flanges (v[74]) sweeping back along temples and upper neck
+                if (Math.abs(latFlanges) > 0.05) {
+                    const flangeMask = gaussian2D(absX, ny, 0.78, -0.05, 0.18, 0.34) * (1 - frontMask * 0.65);
+                    x += Math.sign(nx) * flangeMask * latFlanges * 0.16;
+                    z -= flangeMask * Math.max(0, latFlanges) * 0.10;
+                }
+
+                // --- Lower Face, Jawline, Chin & Seamless Sculpted Neck Bust ---
+                if (ny < 0.0) {
+                    const lowF = Math.min(1, -ny);
+                    const jawTaper = 1.0 - lowF * (0.32 - jawW * 0.18 - robustness * 0.06);
+                    x *= jawTaper;
+
+                    // Cheek hollowing / fullness
+                    const hollow = gaussian2D(absX, ny, 0.42, -0.26, 0.17, 0.17) * frontMask;
+                    x -= Math.sign(nx) * hollow * (0.02 + buccalHol * 0.085);
+                    z -= hollow * (0.02 + buccalHol * 0.075);
+
+                    // Chin projection, width, height & cleft/mandible split
+                    const chinSpan = 0.18 + chinW * 0.08;
+                    const chinMask = gaussian2D(absX, ny, 0.0, -0.52 - chinH * 0.03, chinSpan, 0.11) * frontMask;
+                    z += chinMask * (0.09 + chinProj * 0.14 + robustness * 0.04);
+                    y -= chinMask * (0.03 + chinH * 0.07 + chinProj * 0.03);
+                    if (mandSplit > 0.05) {
+                        const cleft = gaussian2D(absX, ny, 0.0, -0.52, 0.045, 0.12) * frontMask;
+                        z -= cleft * mandSplit * 0.12;
+                    }
+                    // Jaw angle (gonial flare)
+                    const jawCorner = gaussian2D(absX, ny, 0.52, -0.38, 0.16, 0.13);
+                    x += Math.sign(nx) * jawCorner * (jawAngle * 0.095 + robustness * 0.03);
+                    z += jawCorner * jawAngle * 0.035;
+
+                    // Seamless smoothstep transition from lower jaw into sculpted neck bust
+                    if (ny < -0.58) {
+                        const neckT = Math.min(1, (-ny - 0.58) / 0.42);
+                        const blend = neckT * neckT * (3 - 2 * neckT); // C1-continuous smoothstep
+                        const neckRadius = 0.34 + neckThick * 0.08 + robustness * 0.03;
+                        const flare = Math.pow(neckT, 2.1) * 0.36;
+                        const targetX = nx * (neckRadius + flare);
+                        const targetZ = nz * (neckRadius * 0.95 + flare * 0.65) - 0.10 * blend;
+                        const targetY = neckStartY - neckT * 0.54;
+                        x = x * (1 - blend) + targetX * blend;
+                        z = z * (1 - blend) + targetZ * blend;
+                        y = y * (1 - blend) + targetY * blend;
+                        const tendon = Math.exp(-Math.pow((absX - 0.28) / 0.14, 2)) * frontMask * Math.sin(neckT * Math.PI);
+                        z += tendon * 0.042;
+                    }
+                }
+
+                // --- Lower Face, Jawline, Chin & Sculpted Neck Bust ---
+                if (ny < 0.0) {
+                    const lowF = Math.min(1, -ny);
+                    const jawTaper = 1.0 - lowF * (0.32 - jawW * 0.18 - robustness * 0.06);
+                    x *= jawTaper;
+
+                    if (ny < -0.62) {
+                        const neckT = Math.min(1, (-ny - 0.62) / 0.38);
+                        const neckRadius = 0.34 + neckThick * 0.08 + robustness * 0.03;
+                        const flare = Math.pow(neckT, 2.2) * 0.38;
+                        const targetX = nx * (neckRadius + flare);
+                        const targetZ = nz * (neckRadius * 0.95 + flare * 0.65) - 0.12 * neckT;
+                        const blend = Math.min(1, neckT * 1.45);
+                        x = x * (1 - blend) + targetX * blend;
+                        z = z * (1 - blend) + targetZ * blend;
+                        y = -0.64 - neckT * 0.58;
+                        const tendon = Math.exp(-Math.pow((absX - 0.28) / 0.14, 2)) * frontMask * Math.sin(neckT * Math.PI);
+                        z += tendon * 0.045;
+                    } else {
+                        // Cheek hollowing / fullness
+                        const hollow = gaussian2D(absX, ny, 0.42, -0.26, 0.17, 0.17) * frontMask;
+                        x -= Math.sign(nx) * hollow * (0.02 + buccalHol * 0.085);
+                        z -= hollow * (0.02 + buccalHol * 0.075);
+
+                        // Chin projection, width, height & cleft/mandible split
+                        const chinSpan = 0.18 + chinW * 0.08;
+                        const chinMask = gaussian2D(absX, ny, 0.0, -0.55 - chinH * 0.04, chinSpan, 0.12) * frontMask;
+                        z += chinMask * (0.09 + chinProj * 0.14 + robustness * 0.04);
+                        y -= chinMask * (0.04 + chinH * 0.08 + chinProj * 0.04);
+                        if (mandSplit > 0.05) {
+                            const cleft = gaussian2D(absX, ny, 0.0, -0.55, 0.045, 0.13) * frontMask;
+                            z -= cleft * mandSplit * 0.12;
+                        }
+                        // Jaw angle (gonial flare)
+                        const jawCorner = gaussian2D(absX, ny, 0.52, -0.40, 0.16, 0.13);
+                        x += Math.sign(nx) * jawCorner * (jawAngle * 0.095 + robustness * 0.03);
+                        z += jawCorner * jawAngle * 0.035;
+                    }
+                }
+
+                // --- Cheekbones (Prominence & Height) ---
+                const cheekY = -0.04 + cheekHeight * 0.08;
+                const cheekMask = gaussian2D(absX, ny, 0.46, cheekY, 0.20, 0.14) * (0.4 + 0.6 * frontMask);
+                x += Math.sign(nx) * cheekMask * (0.06 + cheekProm * 0.12);
+                z += cheekMask * (0.05 + cheekProm * 0.11);
+
+                // --- Orbital Cavities, Brows, Nose & Mouth (Front Face) ---
+                if (frontMask > 0.15) {
+                    const slantOffset = (absX - eyeX) * eyeSlant * 0.18;
+                    const primarySocket = gaussian2D(absX, ny - slantOffset, eyeX, eyeY, 0.145 + eyeSize * 0.035, 0.095 + eyeSize * 0.025) * frontMask;
+                    z -= primarySocket * (0.15 + orbDepth * 0.09);
+
+                    if (secEyeActive > 0.05) {
+                        const secSocket = gaussian2D(absX, ny - slantOffset * 0.8, eyeX * 1.06, eyeY + 0.175, 0.125, 0.075) * frontMask;
+                        z -= secSocket * secEyeActive * (0.13 + orbDepth * 0.06);
+                    }
+
+                    if (tertEye > 0.25) {
+                        const tSock = gaussian2D(absX, ny, 0.0, 0.34, 0.09, 0.07) * frontMask;
+                        z -= tSock * (tertEye - 0.25) * 0.16;
+                    }
+
+                    // Supraorbital Brow Ridge (with FaceGen Brow Height & Arch)
+                    const archCurve = Math.exp(-Math.pow((absX - eyeX * 1.05) / 0.16, 2)) * browArch * 0.055;
+                    const browY = eyeY + (secEyeActive > 0.25 ? 0.26 : 0.13) + browHeight * 0.045 + archCurve;
+                    const browMask = gaussian2D(absX, ny - slantOffset * 0.45, eyeX * 0.95, browY, 0.22, 0.065) * frontMask;
+                    z += browMask * (0.065 + browOver * 0.11 + robustness * 0.04);
+
+                    // Under-eye tear trough
+                    if (Math.abs(tearTrough) > 0.05) {
+                        const tear = gaussian2D(absX, ny, eyeX * 0.82, eyeY - 0.11, 0.09, 0.05) * frontMask;
+                        z -= tear * tearTrough * 0.045;
+                    }
+
+                    // --- Detailed FaceGen-Style Nose & Olfactory Sculpting ---
+                    const noseTipY = -0.15 - noseLen * 0.065;
+                    const bridgeCenterY = (0.07 + noseTipY) * 0.5;
+                    const bridgeSpanX = 0.068 + bridgeW * 0.038;
+
+                    // Nasal bridge
+                    const bridgeMask = gaussian2D(absX, ny, 0.0, bridgeCenterY, bridgeSpanX, 0.15 + noseLen * 0.04) * frontMask;
+                    z += bridgeMask * (0.075 + noseBridgeH * 0.11 + noseCrest * 0.055);
+
+                    // Aquiline bridge bump / concavity
+                    const bumpMask = gaussian2D(absX, ny, 0.0, bridgeCenterY + 0.02, bridgeSpanX * 0.85, 0.055) * frontMask;
+                    z += bumpMask * bridgeBump * 0.065;
+
+                    // Nose tip (projection, width, upturn/droop, snout)
+                    const tipMask = gaussian2D(absX, ny, 0.0, noseTipY, 0.075 + tipWidth * 0.045, 0.065) * frontMask;
+                    z += tipMask * (0.085 + tipProj * 0.12 + snoutProj * 0.14);
+                    y += tipMask * (tipUp * 0.065);
+
+                    // Nostril wings (alar flare) & olfactory pits
+                    const wingX = 0.085 + nostrilFlare * 0.045 + nostrilW * 0.025;
+                    const wingMask = gaussian2D(absX, ny, wingX, noseTipY - 0.015, 0.045 + nostrilFlare * 0.018, 0.042) * frontMask;
+                    z += wingMask * (0.04 + nostrilFlare * 0.055);
+                    x += Math.sign(nx) * wingMask * (nostrilFlare * 0.04);
+
+                    const pitMask = gaussian2D(absX, ny, wingX * 0.78, noseTipY - 0.032, 0.032 + nostrilW * 0.014, 0.030) * frontMask;
+                    z -= pitMask * (0.045 + olfPit * 0.075);
+
+                    // Septum hang
+                    const septMask = gaussian2D(absX, ny, 0.0, noseTipY - 0.035, 0.024, 0.04) * frontMask;
+                    z += septMask * (0.02 + septumHang * 0.045);
+                    y -= septMask * septumHang * 0.03;
+
+                    // Nasolabial folds (smile/character lines)
+                    if (nasolabial > 0.05) {
+                        const foldX = 0.16 + Math.max(0, (-0.14 - ny)) * 0.25;
+                        const foldMask = gaussian2D(absX, ny, foldX, -0.26, 0.035, 0.12) * frontMask;
+                        z -= foldMask * nasolabial * 0.038;
+                    }
+
+                    // Cheek breathing gills
+                    if (breathGills > 0.15) {
+                        const gillZone = gaussian2D(absX, ny, 0.36, -0.18, 0.11, 0.12) * frontMask;
+                        z -= gillZone * Math.sin(ny * 65.0) * breathGills * 0.028;
+                    }
+
+                    // --- Oral Cavity, Independent Upper/Lower Lips & Philtrum ---
+                    const mouthSpan = 0.17 + mouthW * 0.085;
+                    const cornerY = -0.36 + Math.pow(absX / Math.max(0.1, mouthSpan), 2) * mouthSlant * 0.065;
+                    const uLipMask = gaussian2D(absX, ny, 0.0, cornerY + 0.025, mouthSpan, 0.030) * frontMask;
+                    const lLipMask = gaussian2D(absX, ny, 0.0, cornerY - 0.032, mouthSpan * 0.86, 0.035) * frontMask;
+                    const mouthSeam = gaussian2D(absX, ny, 0.0, cornerY - 0.002, mouthSpan * 0.95, 0.015) * frontMask;
+
+                    z += uLipMask * (0.042 + upperLip * 0.065);
+                    z += lLipMask * (0.044 + lowerLip * 0.068);
+                    z -= mouthSeam * 0.065;
+
+                    const philMask = gaussian2D(absX, ny, 0.0, (noseTipY - 0.03 + cornerY) * 0.5, 0.032, 0.055) * frontMask;
+                    z -= philMask * (0.02 + philtrum * 0.038);
+                }
+
+                // --- Epidermal Macro-Sculpting ---
+                if (chitinPlate > 0.15 || armorSeg > 0.15) {
+                    const plateWave = Math.abs(Math.sin(ny * 14.0 + absX * 4.0));
+                    const pBoost = (chitinPlate * 0.025 + armorSeg * 0.02) * plateWave;
+                    x += nx * pBoost;
+                    z += nz * pBoost;
+                }
+                if (Math.abs(furrowD) > 0.1 || Math.abs(subRidges) > 0.1) {
+                    const nVal = fastNoise3D(nx * 2.1, ny * 2.1, nz * 2.1);
+                    const disp = nVal * (furrowD * 0.025 + subRidges * 0.025);
+                    x += nx * disp;
+                    y += ny * disp;
+                    z += nz * disp;
+                }
+                // Nodule Scatter (v[80]) & Forehead/Face Wrinkle Frequency (v[83])
+                if (noduleScat > 0.1) {
+                    const nod = Math.pow(Math.max(0, Math.sin(nx * 19.0) * Math.cos(ny * 19.0) * Math.sin(nz * 19.0)), 3);
+                    const nDisp = nod * noduleScat * 0.045;
+                    x += nx * nDisp; y += ny * nDisp; z += nz * nDisp;
+                }
+                if (wrinkleFreq > 0.1 && frontMask > 0.25 && ny > 0.15 && ny < 0.55) {
+                    const wr = Math.sin(ny * (42.0 + wrinkleFreq * 36.0)) * wrinkleFreq * 0.010 * frontMask;
+                    z += wr;
+                }
+
+                // --- 9 Non-Linear Eigen-Identity Harmonics ---
+                const eigenDisp =
+                    e1 * Math.sin(ny * 5.0) * Math.cos(absX * 4.0) * 0.022 +
+                    e2 * Math.cos(nz * 6.0) * Math.sin(ny * 3.0) * 0.022 +
+                    e3 * Math.sin(absX * 9.0 + ny * 4.0) * 0.018 +
+                    e4 * Math.cos(ny * 8.0 - nz * 5.0) * 0.018 +
+                    e5 * Math.sin(nx * 7.0 * nz) * 0.015 +
+                    e6 * Math.cos((absX + ny) * 10.0) * 0.014 +
+                    e7 * Math.sin((ny - nz) * 9.0) * 0.014 +
+                    e8 * Math.cos(absX * 12.0) * Math.sin(nz * 6.0) * 0.012 +
+                    e9 * Math.sin(ny * 11.0) * 0.012;
+
+                x += nx * eigenDisp;
+                y += ny * eigenDisp;
+                z += nz * eigenDisp;
+
+                x += skullAsym * 0.03 * Math.sin(ny * 3.5);
+
+                posAttr.setXYZ(i, x, y, z);
+            }
+
+            posAttr.needsUpdate = true;
+            headGeo.computeVertexNormals();
+
+            // Update Eye Positions & Scales
+            const eyeScale = 0.88 + eyeSize * 0.32;
+            const eyeZ = 0.67 + v[28] * 0.07 - orbDepth * 0.04;
+            primaryEyes.forEach((eye, idx) => {
+                const side = idx === 0 ? -1 : 1;
+                eye.position.set(side * (eyeX * 0.82), eyeY * 1.05, eyeZ);
+                eye.scale.set(eyeScale * 1.15, eyeScale * 0.85, eyeScale);
+                eye.rotation.set(0, side * 0.16, side * eyeSlant * 0.35);
+            });
+
+            secondaryEyes.forEach((eye, idx) => {
+                const side = idx === 0 ? -1 : 1;
+                if (secEyeActive > 0.12) {
+                    eye.visible = true;
+                    const s = eyeScale * 0.78 * Math.min(1, secEyeActive * 1.2);
+                    eye.position.set(side * (eyeX * 0.88), (eyeY + 0.18) * 1.05, eyeZ - 0.04);
+                    eye.scale.set(s * 1.15, s * 0.8, s);
+                    eye.rotation.set(-0.08, side * 0.18, side * eyeSlant * 0.3);
+                } else {
+                    eye.visible = false;
+                }
+            });
+
+            if (tertEye > 0.3) {
+                tertiaryEye.visible = true;
+                const s = (tertEye - 0.25) * 0.85;
+                tertiaryEye.position.set(0, 0.36, 0.72);
+                tertiaryEye.scale.set(s * 1.1, s * 0.75, s);
+            } else {
+                tertiaryEye.visible = false;
+            }
+
+            // Update Procedural Appendages (Sculpted Ears, Horns, Jaw Tendrils)
+            rebuildAppendages();
+        }
+
+        function clearMeshList(list) {
+            list.forEach(m => {
+                headGroup.remove(m);
+                if (m.geometry) m.geometry.dispose();
+            });
+            list.length = 0;
+        }
+
+        function rebuildAppendages() {
+            const v = latentVector;
+            clearMeshList(hornMeshes);
+            clearMeshList(tendrilMeshes);
+            clearMeshList(finMeshes);
+
+            // Update shared horn/spine material color (zero GPU material leak)
+            const baseHueNorm = (((v[90] + 1) * 0.5) * 315) / 360;
+            const chitinDark = (v[100] + 1) * 0.5;
+            hornMat.color.setHSL(baseHueNorm, 0.24, Math.max(0.06, 0.34 - chitinDark * 0.24));
+
+            // 1. Continuous 3D Sculpted Ears (Humanoid -> Pointed Elfin -> Swept Alien Frill)
+            // v[60]: Ear Size, v[61]: Pointiness, v[62]: Flare, v[63]: Height, v[64]: Lobe Length, v[65]: Swept Frill, v[71]: Acoustic Fin Taper
+            const earSize = (v[60] + 0.75) * 0.6;
+            if (earSize > 0.08) {
+                const pointiness = Math.max(0, (v[61] + 0.3) * 0.9);
+                const earFlare = v[62];
+                const earHeight = v[63] * 0.12;
+                const lobeLen = 0.09 + (v[64] + 1) * 0.06;
+                const sweptFrill = Math.max(0, v[65]);
+                const finTaper = (v[71] + 1) * 0.5; // Controls sleekness/narrowness of ear & fin profile
+                const s = 0.16 + earSize * 0.22;
+                const widthMod = 1.15 - finTaper * 0.42;
+
+                [-1, 1].forEach(side => {
+                    const shape = new THREE.Shape();
+                    shape.moveTo(0, -lobeLen);
+                    shape.quadraticCurveTo(side * (s * 0.45 * widthMod), -lobeLen * 1.2, side * (s * (0.58 + sweptFrill * 0.5) * widthMod), -s * 0.1);
+                    const tipX = side * (s * (0.52 + pointiness * 0.75 + sweptFrill * 0.85 + finTaper * 0.28));
+                    const tipY = s * (0.78 + pointiness * 0.55 + sweptFrill * 0.35 + finTaper * 0.22);
+                    shape.quadraticCurveTo(side * (s * (0.82 + sweptFrill * 0.6) * widthMod), s * 0.35, tipX, tipY);
+                    shape.quadraticCurveTo(side * (s * 0.32 * widthMod), s * (0.85 + pointiness * 0.15), 0, s * 0.48);
+                    shape.closePath();
+
+                    const earGeo = new THREE.ExtrudeGeometry(shape, {
+                        depth: Math.max(0.014, 0.036 - finTaper * 0.016),
+                        bevelEnabled: true,
+                        bevelThickness: 0.016,
+                        bevelSize: 0.012,
+                        bevelSegments: 3,
+                        curveSegments: 14
+                    });
+                    const pos = earGeo.attributes.position;
+                    for (let i = 0; i < pos.count; i++) {
+                        const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
+                        const d = Math.hypot(px - side * s * 0.28, py - s * 0.1);
+                        if (d < s * 0.35 && pz > 0.01) {
+                            pos.setZ(i, pz - (1 - d / (s * 0.35)) * 0.022);
+                        }
+                    }
+                    earGeo.computeVertexNormals();
+
+                    const mesh = new THREE.Mesh(earGeo, headMat);
+                    const headHalfW = 0.72 + v[3] * 0.11;
+                    mesh.position.set(side * headHalfW, 0.02 + earHeight, -0.05);
+                    mesh.rotation.y = side * (-0.52 + earFlare * 0.36);
+                    mesh.rotation.z = side * (0.08 + pointiness * 0.08);
+                    headGroup.add(mesh);
+                    finMeshes.push(mesh);
+                });
+            }
+
+            // Helper for exact arc-length tapered organic tubes (uses getPointAt to match TubeGeometry)
+            const buildTaperedTube = (pts, tubularSegs, radius, radialSegs, power, mat, targetList) => {
+                const curve = new THREE.CatmullRomCurve3(pts);
+                const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, radius, radialSegs, false);
+                const pos = tubeGeo.attributes.position;
+                const stride = radialSegs + 1;
+                for (let i = 0; i < pos.count; i++) {
+                    const ringIdx = Math.floor(i / stride);
+                    const t = Math.min(1, ringIdx / tubularSegs);
+                    const center = curve.getPointAt(t);
+                    const taper = Math.max(0.04, Math.pow(1 - t, power));
+                    pos.setXYZ(
+                        i,
+                        center.x + (pos.getX(i) - center.x) * taper,
+                        center.y + (pos.getY(i) - center.y) * taper,
+                        center.z + (pos.getZ(i) - center.z) * taper
+                    );
+                }
+                tubeGeo.computeVertexNormals();
+                const mesh = new THREE.Mesh(tubeGeo, mat);
+                headGroup.add(mesh);
+                targetList.push(mesh);
+            };
+
+            // 2. Cranial Horns (v[66] size, v[67] curvature)
+            const hornSize = v[66];
+            const hornCurve = v[67];
+            if (hornSize > 0.12) {
+                [-1, 1].forEach(side => {
+                    const len = 0.35 + hornSize * 0.75;
+                    const pts = [
+                        new THREE.Vector3(side * 0.34, 0.56, 0.16),
+                        new THREE.Vector3(side * (0.48 + len * 0.22), 0.78 + len * 0.25, 0.05 - hornCurve * 0.28),
+                        new THREE.Vector3(side * (0.55 + len * 0.35 - hornCurve * 0.15), 0.92 + len * 0.52, -0.18 - hornCurve * 0.45)
+                    ];
+                    buildTaperedTube(pts, 18, 0.075, 12, 0.85, hornMat, hornMeshes);
+                });
+            }
+
+            // 3. Supraorbital Brow Horns (v[68])
+            const browHornSize = v[68];
+            if (browHornSize > 0.15) {
+                [-1, 1].forEach(side => {
+                    const len = 0.14 + browHornSize * 0.32;
+                    const pts = [
+                        new THREE.Vector3(side * 0.30, 0.30, 0.66),
+                        new THREE.Vector3(side * (0.36 + len * 0.22), 0.38 + len * 0.22, 0.72 + len * 0.25),
+                        new THREE.Vector3(side * (0.42 + len * 0.35), 0.48 + len * 0.42, 0.66 + len * 0.12)
+                    ];
+                    buildTaperedTube(pts, 12, 0.036, 10, 0.9, hornMat, hornMeshes);
+                });
+            }
+
+            // 4. Cheek Spines (v[72])
+            const cheekSpines = v[72];
+            if (cheekSpines > 0.15) {
+                const count = cheekSpines > 0.55 ? 3 : 2;
+                for (let sIdx = 0; sIdx < count; sIdx++) {
+                    [-1, 1].forEach(side => {
+                        const len = 0.12 + cheekSpines * 0.22 * (1 - sIdx * 0.18);
+                        const y0 = -0.04 - sIdx * 0.11;
+                        const z0 = 0.44 - sIdx * 0.10;
+                        const pts = [
+                            new THREE.Vector3(side * 0.54, y0, z0),
+                            new THREE.Vector3(side * (0.64 + len * 0.55), y0 - 0.03, z0 - len * 0.35),
+                            new THREE.Vector3(side * (0.70 + len * 0.95), y0 - 0.07, z0 - len * 0.75)
+                        ];
+                        buildTaperedTube(pts, 10, 0.026, 8, 0.95, hornMat, hornMeshes);
+                    });
+                }
+            }
+
+            // 5. Jaw Tendrils / Barbels (v[69] density/presence, v[70] length)
+            const tendrilPresence = v[69];
+            const tendrilLen = 0.35 + (v[70] + 1) * 0.32;
+            if (tendrilPresence > 0.05) {
+                const pairs = tendrilPresence > 0.55 ? 2 : 1;
+                for (let p = 0; p < pairs; p++) {
+                    [-1, 1].forEach(side => {
+                        const yStart = -0.22 - p * 0.14;
+                        const zStart = 0.24 - p * 0.08;
+                        const pts = [
+                            new THREE.Vector3(side * 0.48, yStart, zStart),
+                            new THREE.Vector3(side * (0.66 + p * 0.06), yStart - tendrilLen * 0.38, zStart + 0.05),
+                            new THREE.Vector3(side * (0.72 + p * 0.08), yStart - tendrilLen * 0.78, zStart - 0.08),
+                            new THREE.Vector3(side * (0.64 + p * 0.12), yStart - tendrilLen * 1.05, zStart - 0.02)
+                        ];
+                        buildTaperedTube(pts, 16, 0.032, 8, 0.92, headMat, tendrilMeshes);
+                    });
+                }
+            }
+        }
+
+        // =========================================================================
+        // 5. PROCEDURAL PBR SKIN, SCALE & BIOLUMINESCENCE TEXTURE SYNTHESIS
+        // =========================================================================
+        function scheduleTextureUpdate(immediate = false) {
+            if (texUpdateTimer) clearTimeout(texUpdateTimer);
+            if (immediate) {
+                regeneratePBRTextures();
+            } else {
+                texUpdateTimer = setTimeout(regeneratePBRTextures, 110);
+            }
+        }
+
+        function regeneratePBRTextures() {
+            const v = latentVector;
+            const W = TEX_SIZE, H = TEX_SIZE;
+
+            // Pigmentation parameters (90-104) — Monotonic non-wrapping hue scale (0°..315°)
+            const undertoneShift = v[101] * 18; // Warm/Cool undertone shift
+            const baseHue = ((((v[90] + 1) * 0.5) * 315) + undertoneShift + 360) % 360;
+            const baseSat = Math.max(8, Math.min(84, 36 + v[91] * 32));
+            const baseLum = Math.max(14, Math.min(72, 36 + v[92] * 22 - v[104] * 14));
+            const mottleHue = (baseHue + v[93] * 95 + 360) % 360;
+            const mottleContrast = (v[94] + 1) * 0.5;
+            const spotDensity = (v[95] + 1) * 0.5;
+            const dvGrad = v[96];
+            const orbShadow = (v[97] + 1) * 0.5;
+            const lipPigment = (v[98] + 1) * 0.5;
+            const chitinDark = (v[100] + 1) * 0.5;
+            const stripeFreq = (v[102] + 1) * 0.5;
+            const camoNoise = (v[103] + 1) * 0.5;
+
+            // Epidermal parameters (75-89)
+            const scaleDens = (v[75] + 1) * 0.5;
+            const veinAmt = (v[78] + 1) * 0.5;
+            const poreRough = (v[79] + 1) * 0.5;
+            const noduleScat = (v[80] + 1) * 0.5;
+            const scarRelief = (v[81] + 1) * 0.5;
+            const wrinkleFreq = (v[83] + 1) * 0.5;
+            const wetSpec = (v[84] + 1) * 0.5;
+            const iridSheen = Math.max(0, (v[85] + 0.3) / 1.3);
+            const metallic = Math.max(0, (v[86] + 0.2) * 0.45);
+            const sssWarmth = (v[87] + 1) * 0.5;
+            const clearcoat = Math.max(0.05, (v[88] + 1) * 0.48);
+
+            // Bioluminescence parameters (105-110) — Monotonic non-wrapping hue scale (0°..315°)
+            const biolumInt = Math.max(0, (v[105] + 0.15) / 1.15);
+            const biolumHue = ((v[106] + 1) * 0.5) * 315;
+            const glyphDens = (v[107] + 1) * 0.5;
+            const cheekLines = (v[108] + 1) * 0.5;
+            const neckPulse = (v[109] + 1) * 0.5;
+
+            // 1. ALBEDO CANVAS
+            const aCtx = albedoCanvas.getContext('2d');
+            const grad = aCtx.createLinearGradient(0, 0, 0, H);
+            grad.addColorStop(0, `hsl(${baseHue}, ${baseSat}%, ${Math.max(8, baseLum - dvGrad * 14 - chitinDark * 8)}%)`);
+            grad.addColorStop(0.55, `hsl(${baseHue}, ${baseSat}%, ${baseLum}%)`);
+            grad.addColorStop(1, `hsl(${(baseHue + 12) % 360}, ${Math.max(8, baseSat - 8)}%, ${Math.min(78, baseLum + dvGrad * 12)}%)`);
+            aCtx.fillStyle = grad;
+            aCtx.fillRect(0, 0, W, H);
+
+            // Subsurface Warmth (v[87]): subtle warm hemoglobin/ichor glow across cheeks, nose & ears
+            const frontU = W * 0.25;
+            if (sssWarmth > 0.15) {
+                const sssGrad = aCtx.createRadialGradient(frontU, H * 0.52, 8, frontU, H * 0.52, W * 0.22);
+                sssGrad.addColorStop(0, `hsla(${(baseHue * 0.25 + 12) % 360}, 78%, 48%, ${sssWarmth * 0.24})`);
+                sssGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                aCtx.fillStyle = sssGrad;
+                aCtx.fillRect(0, 0, W, H);
+            }
+
+            // Deterministic mottled skin & spots
+            const rng = mulberry32(Math.floor((v[90] + 2) * 10000 + (v[95] + 2) * 5000));
+            const patchCount = Math.floor(45 + mottleContrast * 110);
+            for (let i = 0; i < patchCount; i++) {
+                const px = rng() * W;
+                const py = rng() * H;
+                const pr = 14 + rng() * 54;
+                const g = aCtx.createRadialGradient(px, py, 2, px, py, pr);
+                g.addColorStop(0, `hsla(${mottleHue}, ${baseSat + 10}%, ${Math.max(8, baseLum - 12 + rng() * 24)}%, ${0.06 + mottleContrast * 0.14})`);
+                g.addColorStop(1, 'rgba(0,0,0,0)');
+                aCtx.fillStyle = g;
+                aCtx.beginPath();
+                aCtx.arc(px, py, pr, 0, Math.PI * 2);
+                aCtx.fill();
+            }
+
+            // Camouflage Noise (v[103]): organic irregular multi-tone blotches
+            if (camoNoise > 0.25) {
+                const blotches = Math.floor((camoNoise - 0.2) * 45);
+                for (let b = 0; b < blotches; b++) {
+                    const bx = rng() * W, by = rng() * H;
+                    aCtx.fillStyle = `hsla(${(mottleHue + (b % 2 ? 35 : -25) + 360) % 360}, ${baseSat}%, ${Math.max(8, baseLum + (b % 2 ? -14 : 10))}%, ${(camoNoise - 0.2) * 0.28})`;
+                    aCtx.beginPath();
+                    aCtx.ellipse(bx, by, 18 + rng() * 38, 10 + rng() * 22, rng() * Math.PI, 0, Math.PI * 2);
+                    aCtx.fill();
+                }
+            }
+
+            // Alien tiger/zebra micro-striping
+            if (stripeFreq > 0.35) {
+                aCtx.strokeStyle = `hsla(${mottleHue}, ${baseSat}%, ${Math.max(6, baseLum - 18)}%, ${(stripeFreq - 0.3) * 0.25})`;
+                aCtx.lineWidth = 4;
+                const count = Math.floor(8 + stripeFreq * 18);
+                for (let s = 0; s < count; s++) {
+                    const sy = (s / count) * H;
+                    aCtx.beginPath();
+                    aCtx.moveTo(0, sy);
+                    aCtx.bezierCurveTo(W * 0.33, sy + 18, W * 0.66, sy - 18, W, sy);
+                    aCtx.stroke();
+                }
+            }
+
+            // Freckles / Dermal spots
+            const spots = Math.floor(spotDensity * 180);
+            for (let i = 0; i < spots; i++) {
+                aCtx.fillStyle = `hsla(${mottleHue}, ${baseSat + 12}%, ${Math.max(5, baseLum - 20)}%, ${0.15 + rng() * 0.25})`;
+                aCtx.beginPath();
+                aCtx.arc(rng() * W, rng() * H, 1.5 + rng() * 3.5, 0, Math.PI * 2);
+                aCtx.fill();
+            }
+
+            // Orbital dark shadowing (Sphere UV front center is around u=0.25)
+            const orbY = H * 0.46;
+            [-34, 34].forEach(dx => {
+                const og = aCtx.createRadialGradient(frontU + dx, orbY, 4, frontU + dx, orbY, 34);
+                og.addColorStop(0, `rgba(4, 8, 14, ${0.25 + orbShadow * 0.45})`);
+                og.addColorStop(1, 'rgba(0,0,0,0)');
+                aCtx.fillStyle = og;
+                aCtx.beginPath();
+                aCtx.arc(frontU + dx, orbY, 34, 0, Math.PI * 2);
+                aCtx.fill();
+            });
+
+            // Lip Pigmentation (v[98]) around frontU, mouth region (v ~ 0.62)
+            if (lipPigment > 0.1) {
+                const lipGrad = aCtx.createRadialGradient(frontU, H * 0.62, 4, frontU, H * 0.62, 34);
+                const lipHue = (baseHue + 335) % 360;
+                lipGrad.addColorStop(0, `hsla(${lipHue}, ${Math.min(90, baseSat + 24)}%, ${Math.max(10, baseLum - 14)}%, ${lipPigment * 0.68})`);
+                lipGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                aCtx.fillStyle = lipGrad;
+                aCtx.beginPath();
+                aCtx.ellipse(frontU, H * 0.62, 32, 11, 0, 0, Math.PI * 2);
+                aCtx.fill();
+            }
+
+            // 2. BUMP / MICRO-NORMAL CANVAS (Pores, Hex Scales, Nodules, Scars, Wrinkles, Veins)
+            const bCtx = bumpCanvas.getContext('2d');
+            bCtx.fillStyle = '#808080';
+            bCtx.fillRect(0, 0, W, H);
+
+            // Micro pores / roughness grain
+            const poreCount = Math.floor(600 + poreRough * 1600);
+            for (let i = 0; i < poreCount; i++) {
+                const shade = rng() > 0.5 ? 165 : 92;
+                bCtx.fillStyle = `rgba(${shade},${shade},${shade},0.35)`;
+                bCtx.fillRect(rng() * W, rng() * H, 2, 2);
+            }
+
+            // Nodule Scatter bumps (v[80])
+            if (noduleScat > 0.2) {
+                const nCount = Math.floor((noduleScat - 0.15) * 90);
+                for (let i = 0; i < nCount; i++) {
+                    const nx = rng() * W, ny = rng() * H, nr = 2 + rng() * 4.5;
+                    const ng = bCtx.createRadialGradient(nx, ny, 0.5, nx, ny, nr);
+                    ng.addColorStop(0, 'rgba(245,245,245,0.85)');
+                    ng.addColorStop(1, 'rgba(128,128,128,0)');
+                    bCtx.fillStyle = ng;
+                    bCtx.beginPath();
+                    bCtx.arc(nx, ny, nr, 0, Math.PI * 2);
+                    bCtx.fill();
+                }
+            }
+
+            // Scar / Callus Relief (v[81])
+            if (scarRelief > 0.25) {
+                const sCount = Math.floor(1 + (scarRelief - 0.2) * 5);
+                for (let i = 0; i < sCount; i++) {
+                    const sx = frontU + (rng() - 0.5) * 110;
+                    const sy = H * 0.34 + rng() * (H * 0.32);
+                    const angle = (rng() - 0.5) * 1.4;
+                    const len = 18 + rng() * 34;
+                    const ex = sx + Math.cos(angle) * len, ey = sy + Math.sin(angle) * len;
+                    bCtx.strokeStyle = `rgba(25,25,25,${(scarRelief - 0.2) * 0.8})`;
+                    bCtx.lineWidth = 2.6;
+                    bCtx.beginPath(); bCtx.moveTo(sx, sy); bCtx.lineTo(ex, ey); bCtx.stroke();
+                    aCtx.strokeStyle = `hsla(${baseHue}, ${Math.max(5, baseSat - 15)}%, ${Math.min(82, baseLum + 16)}%, ${(scarRelief - 0.2) * 0.45})`;
+                    aCtx.lineWidth = 2.0;
+                    aCtx.beginPath(); aCtx.moveTo(sx, sy); aCtx.lineTo(ex, ey); aCtx.stroke();
+                }
+            }
+
+            // Wrinkle Frequency lines (v[83]) on forehead & outer eye corners
+            if (wrinkleFreq > 0.25) {
+                bCtx.strokeStyle = `rgba(55,55,55,${(wrinkleFreq - 0.2) * 0.55})`;
+                bCtx.lineWidth = 1.2;
+                const wLines = Math.floor(3 + wrinkleFreq * 7);
+                for (let w = 0; w < wLines; w++) {
+                    const wy = H * 0.28 + w * (70 / wLines);
+                    bCtx.beginPath();
+                    bCtx.moveTo(frontU - 52, wy);
+                    bCtx.quadraticCurveTo(frontU, wy - 4, frontU + 52, wy);
+                    bCtx.stroke();
+                }
+            }
+
+            // Reptilian / Chitinous dermal scales
+            if (scaleDens > 0.22) {
+                const step = Math.max(9, Math.round(24 - scaleDens * 13));
+                bCtx.strokeStyle = `rgba(25, 25, 25, ${scaleDens * 0.45})`;
+                bCtx.lineWidth = 1.2;
+                for (let y = 0; y < H; y += step) {
+                    for (let x = 0; x < W; x += step) {
+                        const ox = ((y / step) % 2) * (step * 0.5);
+                        bCtx.beginPath();
+                        bCtx.arc(x + ox, y, step * 0.46, 0, Math.PI * 2);
+                        bCtx.stroke();
+                    }
+                }
+            }
+
+            // Vascular Veining (both Albedo & Bump)
+            if (veinAmt > 0.15) {
+                const vCount = Math.floor(10 + veinAmt * 26);
+                for (let i = 0; i < vCount; i++) {
+                    let vx = rng() * W, vy = rng() * H;
+                    aCtx.strokeStyle = `hsla(${(baseHue + 150 + v[99] * 60) % 360}, 45%, 22%, ${veinAmt * 0.28})`;
+                    bCtx.strokeStyle = `rgba(225, 225, 225, ${veinAmt * 0.4})`;
+                    aCtx.lineWidth = 1.2;
+                    bCtx.lineWidth = 1.6;
+                    aCtx.beginPath(); bCtx.beginPath();
+                    aCtx.moveTo(vx, vy); bCtx.moveTo(vx, vy);
+                    for (let s = 0; s < 6; s++) {
+                        vx += (rng() - 0.5) * 42;
+                        vy += (rng() - 0.35) * 38;
+                        aCtx.lineTo(vx, vy); bCtx.lineTo(vx, vy);
+                    }
+                    aCtx.stroke(); bCtx.stroke();
+                }
+            }
+
+            // 3. EMISSIVE BIOLUMINESCENCE CANVAS
+            const eCtx = emissiveCanvas.getContext('2d');
+            eCtx.fillStyle = '#000000';
+            eCtx.fillRect(0, 0, W, H);
+
+            if (biolumInt > 0.08) {
+                const glowCol = `hsl(${biolumHue}, 95%, 62%)`;
+                eCtx.strokeStyle = glowCol;
+                eCtx.fillStyle = glowCol;
+                eCtx.shadowColor = glowCol;
+                eCtx.shadowBlur = 10;
+
+                // Symmetrical Forehead Bioluminescent Glyphs (around frontU = W*0.25, y = H*0.22..0.40)
+                if (glyphDens > 0.15) {
+                    const lines = Math.floor(2 + glyphDens * 6);
+                    eCtx.lineWidth = 2.2;
+                    for (let i = 0; i < lines; i++) {
+                        const dx = 10 + i * 11;
+                        const yTop = H * 0.22 + i * 7;
+                        const yBot = H * 0.39 - i * 3;
+                        [-1, 1].forEach(side => {
+                            eCtx.beginPath();
+                            eCtx.moveTo(frontU + side * dx, yTop);
+                            eCtx.quadraticCurveTo(frontU + side * (dx + 14), (yTop + yBot) * 0.5, frontU + side * (dx * 0.65), yBot);
+                            eCtx.stroke();
+                        });
+                    }
+                }
+
+                // Cheek & Chin Bioluminescent Dots/Lines
+                if (cheekLines > 0.15) {
+                    const dots = Math.floor(3 + cheekLines * 9);
+                    for (let i = 0; i < dots; i++) {
+                        const dx = 22 + i * 6.5;
+                        const dy = H * 0.54 + Math.sin(i * 0.6) * 14;
+                        [-1, 1].forEach(side => {
+                            eCtx.beginPath();
+                            eCtx.arc(frontU + side * dx, dy, 2.2, 0, Math.PI * 2);
+                            eCtx.fill();
+                        });
+                    }
+                }
+
+                // Neck Pulse Veins
+                if (neckPulse > 0.2) {
+                    eCtx.lineWidth = 1.8;
+                    [-24, -12, 12, 24].forEach(dx => {
+                        eCtx.beginPath();
+                        eCtx.moveTo(frontU + dx, H * 0.72);
+                        eCtx.lineTo(frontU + dx * 1.35, H * 0.94);
+                        eCtx.stroke();
+                    });
+                }
+            }
+
+            // Push updates to Three.js Materials
+            albedoTex.needsUpdate = true;
+            bumpTex.needsUpdate = true;
+            emissiveTex.needsUpdate = true;
+
+            headMat.roughness = Math.max(0.14, 0.72 - wetSpec * 0.5 + poreRough * 0.16);
+            headMat.metalness = metallic;
+            headMat.clearcoat = clearcoat;
+            headMat.clearcoatRoughness = Math.max(0.06, 0.32 - iridSheen * 0.24);
+            headMat.reflectivity = 0.5 + iridSheen * 0.5;
+            if (headMat.sheen !== undefined) {
+                headMat.sheen = new THREE.Color().setHSL((baseHue + 130) % 360 / 360, 0.85, 0.62 * iridSheen);
+            }
+            headMat.bumpScale = 0.015 + (scaleDens * 0.025 + poreRough * 0.015 + scarRelief * 0.014);
+            headMat.emissiveIntensity = biolumInt * 1.15;
+
+            // Update Eye Texture
+            const newEyeTex = createEyeTexture((v[21] + 1) * 0.5, (v[22] + 1) * 0.5, (v[23] + 1) * 0.5, (v[27] + 1) * 0.5);
+            [...primaryEyes, ...secondaryEyes, tertiaryEye].forEach(e => {
+                if (!e) return;
+                e.material.map = newEyeTex;
+                e.material.needsUpdate = true;
+            });
+            if (eyeTex) eyeTex.dispose();
+            eyeTex = newEyeTex;
+        }
+
+        // =========================================================================
+        // 6. UI BUILDER: 120 SLIDERS, ARCHETYPES & TELEMETRY
+        // =========================================================================
+        const sliderElements = new Array(120);
+        const valueLabels = new Array(120);
+
+        function buildSliderRack() {
+            const rack = document.getElementById('sliderRack');
+            rack.innerHTML = '';
+
+            CATEGORIES.forEach((cat, cIdx) => {
+                const section = document.createElement('div');
+                section.className = 'category-block border border-borderSci rounded-xl bg-obsidian/70 overflow-hidden';
+                section.dataset.catId = cat.id;
+
+                const header = document.createElement('button');
+                header.type = 'button';
+                header.className = 'w-full px-3 py-2 flex items-center justify-between bg-panelLight/70 hover:bg-panelLight transition cursor-pointer';
+                header.innerHTML = `
+                    <span class="text-[11px] font-mono font-semibold uppercase tracking-wider ${cat.color}">${cat.name}</span>
+                    <span class="text-[10px] font-mono text-slate-400 toggle-chevron">${cIdx < 2 ? '&#9662;' : '&#9656;'}</span>
+                `;
+
+                const body = document.createElement('div');
+                body.className = `p-2.5 space-y-2 ${cIdx < 2 ? '' : 'hidden'}`;
+
+                header.addEventListener('click', () => {
+                    const isHidden = body.classList.toggle('hidden');
+                    header.querySelector('.toggle-chevron').innerHTML = isHidden ? '&#9656;' : '&#9662;';
+                });
+
+                cat.dims.forEach((dimName, dIdx) => {
+                    const idx = cIdx * 15 + dIdx;
+                    const row = document.createElement('div');
+                    row.className = 'dim-row flex flex-col gap-1';
+                    row.dataset.search = `${dimName.toLowerCase()} ${cat.name.toLowerCase()} d${idx}`;
+
+                    const top = document.createElement('div');
+                    top.className = 'flex items-center justify-between text-[11px]';
+                    top.innerHTML = `
+                        <span class="text-slate-300 truncate pr-2"><span class="text-slate-500 font-mono text-[9px] mr-1">D${String(idx + 1).padStart(3, '0')}</span>${dimName}</span>
+                        <span class="font-mono text-[10px] text-amberGlow w-10 text-right">0.00</span>
+                    `;
+
+                    const valSpan = top.querySelector('span:last-child');
+                    const input = document.createElement('input');
+                    input.type = 'range';
+                    input.min = '-100';
+                    input.max = '100';
+                    input.value = '0';
+                    input.className = 'w-full exo-slider';
+
+                    input.addEventListener('input', () => {
+                        const val = parseFloat(input.value) / 100;
+                        latentVector[idx] = val;
+                        valSpan.textContent = val.toFixed(2);
+                        updateHeadGeometry();
+                        // Regenerate PBR textures when orbital-eye or epidermal/pigment/biolum dims change
+                        if ((idx >= 21 && idx <= 27) || idx >= 75) {
+                            scheduleTextureUpdate(false);
+                        }
+                        updateTelemetry();
+                    });
+
+                    sliderElements[idx] = input;
+                    valueLabels[idx] = valSpan;
+
+                    row.appendChild(top);
+                    row.appendChild(input);
+                    body.appendChild(row);
+                });
+
+                section.appendChild(header);
+                section.appendChild(body);
+                rack.appendChild(section);
+            });
+        }
+
+        function syncSlidersFromVector() {
+            for (let i = 0; i < 120; i++) {
+                if (sliderElements[i]) {
+                    sliderElements[i].value = Math.round(latentVector[i] * 100);
+                    valueLabels[i].textContent = latentVector[i].toFixed(2);
+                }
+            }
+            updateTelemetry();
+        }
+
+        function updateTelemetry() {
+            let sumSq = 0;
+            const parts = [];
+            for (let i = 0; i < 120; i++) {
+                sumSq += latentVector[i] * latentVector[i];
+                parts.push(latentVector[i].toFixed(2));
+            }
+            document.getElementById('metricNorm').textContent = Math.sqrt(sumSq).toFixed(3);
+            document.getElementById('telemetryReadout').textContent = `[${parts.join(', ')}]`;
+        }
+
+        function buildArchetypeButtons() {
+            const grid = document.getElementById('archetypeGrid');
+            grid.innerHTML = '';
+            ARCHETYPES.forEach(arch => {
+                const btn = document.createElement('button');
+                btn.className = 'text-left p-2 rounded-lg bg-obsidian/80 hover:bg-cyanGlow/10 border border-borderSci hover:border-cyanGlow/50 transition cursor-pointer';
+                btn.innerHTML = `
+                    <div class="text-[11px] font-medium text-slate-200">${arch.label}</div>
+                    <div class="text-[9px] font-mono text-slate-500 truncate">${arch.desc}</div>
+                `;
+                btn.addEventListener('click', () => {
+                    const v = generateSeededVector(arch.seed, arch.district);
+                    applyVector(v, `ARCH-${arch.id.toUpperCase()}`);
+                    showToast(`Loaded Xenotype: ${arch.label}`);
+                });
+                grid.appendChild(btn);
+            });
+        }
+
+        function applyVector(vec, citizenId = null) {
+            for (let i = 0; i < 120; i++) {
+                latentVector[i] = Math.max(-1, Math.min(1, Number(vec[i]) || 0));
+            }
+            if (citizenId) {
+                currentCitizenId = citizenId;
+                document.getElementById('citizenSeedBadge').textContent = `ID: ${citizenId}`;
+            }
+            syncSlidersFromVector();
+            updateHeadGeometry();
+            scheduleTextureUpdate(true);
+        }
+
+        // =========================================================================
+        // 7. GEMINI API INTEGRATION & REAL ANALYSIS-BY-SYNTHESIS INVERSION ENGINE
+        // =========================================================================
+        const runtimeCanvasApiKey = ""; // Runtime-provided in Canvas environment
+        const LS_KEY_NAME = 'exogen_gemini_api_key';
+
+        function getActiveApiKey() {
+            const stored = (localStorage.getItem(LS_KEY_NAME) || '').trim();
+            return stored || runtimeCanvasApiKey;
+        }
+
+        function updateApiKeyStatusUI() {
+            const key = getActiveApiKey();
+            const badge = document.getElementById('apiKeyStatus');
+            const input = document.getElementById('apiKeyInput');
+            if (!badge) return;
+            if (key) {
+                badge.textContent = 'Key Active (AI Enabled)';
+                badge.className = 'text-[10px] font-mono text-emerald-400';
+                if (input && !input.value) input.value = key;
+            } else {
+                badge.textContent = 'Not set (Offline Mode)';
+                badge.className = 'text-[10px] font-mono text-slate-400';
+            }
+        }
+
+        // Promise-based image loader to eliminate race conditions in round-trip & API inversion
+        function loadImageFromDataUrl(dataUrl) {
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error('Failed to decode image'));
+                img.src = dataUrl;
+            });
+        }
+
+        async function fetchWithBackoff(url, payload, maxRetries = 4) {
+        // Offscreen 48x48 buffer for fast real-time render-loss evaluation during inversion
+        const OPT_SIZE = 48;
+        const optCanvas = document.createElement('canvas');
+        optCanvas.width = OPT_SIZE;
+        optCanvas.height = OPT_SIZE;
+        const optCtx = optCanvas.getContext('2d', { willReadFrequently: true });
+
+        function extractNormalizedPixels(sourceEl) {
+            optCtx.clearRect(0, 0, OPT_SIZE, OPT_SIZE);
+            optCtx.drawImage(sourceEl, 0, 0, OPT_SIZE, OPT_SIZE);
+            const raw = optCtx.getImageData(0, 0, OPT_SIZE, OPT_SIZE).data;
+            const out = new Float32Array(OPT_SIZE * OPT_SIZE * 3);
+            for (let i = 0, j = 0; i < raw.length; i += 4, j += 3) {
+                out[j] = raw[i] / 255;
+                out[j + 1] = raw[i + 1] / 255;
+                out[j + 2] = raw[i + 2] / 255;
+            }
+            return out;
+        }
+
+        function computeRenderLossAndSimilarity(targetRGB) {
+            renderer.render(scene, camera);
+            const currRGB = extractNormalizedPixels(renderer.domElement);
+            let sumSq = 0;
+            // Weight center-face pixels 2.5x higher than outer background
+            let weightSum = 0;
+            for (let y = 0; y < OPT_SIZE; y++) {
+                for (let x = 0; x < OPT_SIZE; x++) {
+                    const dx = (x - OPT_SIZE * 0.5) / (OPT_SIZE * 0.5);
+                    const dy = (y - OPT_SIZE * 0.5) / (OPT_SIZE * 0.5);
+                    const w = (dx * dx + dy * dy < 0.65) ? 2.5 : 0.6;
+                    const idx = (y * OPT_SIZE + x) * 3;
+                    const dr = currRGB[idx] - targetRGB[idx];
+                    const dg = currRGB[idx + 1] - targetRGB[idx + 1];
+                    const db = currRGB[idx + 2] - targetRGB[idx + 2];
+                    sumSq += w * (dr * dr + dg * dg + db * db) / 3;
+                    weightSum += w;
+                }
+            }
+            const mse = sumSq / weightSum;
+            const rmse = Math.sqrt(mse);
+            const similarityPct = Math.max(0, Math.min(100, (1 - rmse) * 100));
+            return { mse, rmse, similarityPct };
+        }
+
+        // Smart perceptual initializer: measures real center-face HSV, silhouette aspect ratio & glow
+        function extractInitialPerceptualVector(imgEl) {
+            const rgb = extractNormalizedPixels(imgEl);
+            let rSum = 0, gSum = 0, bSum = 0, lumSum = 0, faceCount = 0, brightPixels = 0;
+            let minX = OPT_SIZE, maxX = 0, minY = OPT_SIZE, maxY = 0;
+            let glowR = 0, glowG = 0, glowB = 0;
+
+            for (let y = 0; y < OPT_SIZE; y++) {
+                for (let x = 0; x < OPT_SIZE; x++) {
+                    const idx = (y * OPT_SIZE + x) * 3;
+                    const r = rgb[idx], g = rgb[idx + 1], b = rgb[idx + 2];
+                    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                    if (lum > 0.12) {
+                        if (x < minX) minX = x; if (x > maxX) maxX = x;
+                        if (y < minY) minY = y; if (y > maxY) maxY = y;
+                    }
+                    // Center face sampling window
+                    if (x >= 14 && x <= 34 && y >= 12 && y <= 36 && lum > 0.10) {
+                        rSum += r; gSum += g; bSum += b; lumSum += lum; faceCount++;
+                    }
+                    if (lum > 0.72) {
+                        brightPixels++;
+                        glowR += r; glowG += g; glowB += b;
+                    }
+                }
+            }
+
+            const v = new Float32Array(120);
+            if (faceCount > 0) {
+                const rAvg = rSum / faceCount, gAvg = gSum / faceCount, bAvg = bSum / faceCount;
+                const maxC = Math.max(rAvg, gAvg, bAvg), minC = Math.min(rAvg, gAvg, bAvg);
+                let hDeg = 180;
+                if (maxC !== minC) {
+                    const d = maxC - minC;
+                    if (maxC === rAvg) hDeg = (((gAvg - bAvg) / d) % 6) * 60;
+                    else if (maxC === gAvg) hDeg = ((bAvg - rAvg) / d + 2) * 60;
+                    else hDeg = ((rAvg - gAvg) / d + 4) * 60;
+                    if (hDeg < 0) hDeg += 360;
+                }
+                v[90] = Math.max(-1, Math.min(1, (Math.min(315, hDeg) / 315) * 2 - 1));
+                v[91] = Math.max(-1, Math.min(1, ((maxC - minC) / (maxC || 1)) * 2.2 - 0.55));
+                v[92] = Math.max(-1, Math.min(1, (lumSum / faceCount) * 2.2 - 0.9));
+            }
+            // Silhouette aspect ratio -> Cranial Elongation & Face Width
+            const silW = Math.max(1, maxX - minX);
+            const silH = Math.max(1, maxY - minY);
+            const aspect = silH / silW;
+            v[0] = Math.max(-1, Math.min(1, (aspect - 1.25) * 1.4));
+            v[3] = Math.max(-1, Math.min(1, (1.25 - aspect) * 1.1));
+            v[105] = Math.max(-1, Math.min(1, (brightPixels / (OPT_SIZE * OPT_SIZE)) * 12 - 0.35));
+            if (brightPixels > 4) {
+                const gr = glowR / brightPixels, gg = glowG / brightPixels, gb = glowB / brightPixels;
+                const mx = Math.max(gr, gg, gb), mn = Math.min(gr, gg, gb);
+                let gh = 160;
+                if (mx !== mn) {
+                    const d = mx - mn;
+                    if (mx === gr) gh = (((gg - gb) / d) % 6) * 60;
+                    else if (mx === gg) gh = ((gb - gr) / d + 2) * 60;
+                    else gh = ((gr - gg) / d + 4) * 60;
+                    if (gh < 0) gh += 360;
+                }
+                v[106] = Math.max(-1, Math.min(1, (Math.min(315, gh) / 315) * 2 - 1));
+            }
+            return v;
+        }
+
+        // Real Analysis-by-Synthesis Coordinate Descent Optimizer against the live 3D WebGL Renderer
+        async function runRenderLossOptimization(initialVec, targetRGB, onProgress) {
+            const savedRot = { x: headGroup.rotation.x, y: headGroup.rotation.y };
+            const savedCamZ = camera.position.z;
+            headGroup.rotation.set(0.02, 0.0, 0);
+            camera.position.set(0, 0.05, 3.5);
+
+            const bestVec = new Float32Array(initialVec);
+            latentVector.set(bestVec);
+            updateHeadGeometry();
+            regeneratePBRTextures();
+            let bestEval = computeRenderLossAndSimilarity(targetRGB);
+
+            // Key macro-morphological + chromatic dimensions to optimize directly against rendered pixels
+            const optDims = [
+                90, 91, 92, 105, 106, // Skin Hue, Sat, Lum, Biolum Int & Hue
+                0, 3, 4, 9, 45, 46,   // Cranial Elong, Face Width/Len, Vault, Jaw, Chin
+                15, 16, 19, 24,       // Eyes & Brow
+                60, 61, 66, 69,       // Ears, Horns, Tendrils
+                76, 84, 94, 97        // Chitin, Wetness, Mottling, Orbital Shadow
+            ];
+            const steps = [0.42, 0.18];
+
+            for (let sIdx = 0; sIdx < steps.length; sIdx++) {
+                const step = steps[sIdx];
+                for (let d = 0; d < optDims.length; d++) {
+                    const dim = optDims[d];
+                    const orig = bestVec[dim];
+                    const needsTex = (dim >= 21 && dim <= 27) || dim >= 75;
+
+                    for (const dir of [-1, 1]) {
+                        const cand = Math.max(-1, Math.min(1, orig + dir * step));
+                        if (Math.abs(cand - orig) < 1e-4) continue;
+                        latentVector[dim] = cand;
+                        updateHeadGeometry();
+                        if (needsTex) regeneratePBRTextures();
+                        const ev = computeRenderLossAndSimilarity(targetRGB);
+                        if (ev.mse < bestEval.mse) {
+                            bestEval = ev;
+                            bestVec[dim] = cand;
+                        } else {
+                            latentVector[dim] = bestVec[dim];
+                        }
+                    }
+                    // Yield to browser UI every 4 dims so progress bar updates smoothly
+                    if (d % 4 === 0 && onProgress) {
+                        const pct = Math.round(35 + ((sIdx * optDims.length + d) / (steps.length * optDims.length)) * 60);
+                        onProgress(pct, bestEval.similarityPct);
+                        await new Promise(r => setTimeout(r, 0));
+                    }
+                }
+            }
+
+            // Restore camera & evaluate final similarity
+            latentVector.set(bestVec);
+            updateHeadGeometry();
+            regeneratePBRTextures();
+            const finalEval = computeRenderLossAndSimilarity(targetRGB);
+
+            headGroup.rotation.set(savedRot.x, savedRot.y, 0);
+            camera.position.set(0, 0.05, savedCamZ);
+            return { vector: bestVec, similarityPct: finalEval.similarityPct, rmse: finalEval.rmse };
+        }
+
+        // Hybrid AI Vision + Real Analysis-by-Synthesis Inversion: Image -> 120D Vector
+        async function invertImageTo120D(dataUrl, onProgress = null) {
+            const imgEl = await loadImageFromDataUrl(dataUrl);
+            const targetRGB = extractNormalizedPixels(imgEl);
+            const initVec = extractInitialPerceptualVector(imgEl);
+            const activeKey = getActiveApiKey();
+
+            let usedVision = false;
+            let visionSummary = '';
+
+            if (activeKey) {
+                const base64Data = dataUrl.split(',')[1];
+                const mimeType = dataUrl.substring(dataUrl.indexOf(':') + 1, dataUrl.indexOf(';')) || 'image/png';
+                const prompt = `You are the EXO-GEN V120 Xenomorphology Inversion Engine. Analyze this alien face image carefully and estimate its morphological parameters on a normalized scale from -1.0 to 1.0.
+Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) plus a concise 1-sentence morphological summary:
+- cranialElongation, occipitalCrest, sagittalRidge, temporalWidth, faceLength
+- primaryEyeSize, interOrbitalSpacing, orbitalDepth, eyeSlant, secondaryEyePair (positive if 4+ eyes), tertiaryOcelli (positive if forehead eye), pupilSlitRatio, scleraDarkness, browOverhang
+- nasalBridgeHeight, snoutProjection, breathingGills
+- jawWidth, chinProjection, mandibleSplit, cheekboneProminence, neckThickness
+- earSize, earPointiness, cranialHornSize (positive if horns visible), hornCurvature, browHorns, jawTendrils (positive if tentacles/barbels), tendrilLength, cheekSpines
+- dermalScaleDensity, chitinousPlating, vascularVeining, specularWetness, metallicLuster
+- baseHue (-1=crimson/red, -0.5=ochre/olive/green, 0=teal/cyan, 0.5=blue/indigo, 1=violet/magenta), baseSaturation, baseLuminance
+- biolumIntensity (positive if glowing markings), biolumHue (-1=red/ember, 0=cyan-green, 0.5=blue, 1=violet), foreheadGlyphs
+- summary (short string describing the inverted specimen)`;
+
+                const payload = {
+                    contents: [{
+                        role: 'user',
+                        parts: [
+                            { text: prompt },
+                            { inlineData: { mimeType, data: base64Data } }
+                        ]
+                    }],
+                    generationConfig: {
+                        responseMimeType: 'application/json',
+                        responseSchema: {
+                            type: 'OBJECT',
+                            properties: {
+                                cranialElongation: { type: 'NUMBER' }, occipitalCrest: { type: 'NUMBER' }, sagittalRidge: { type: 'NUMBER' },
+                                temporalWidth: { type: 'NUMBER' }, faceLength: { type: 'NUMBER' }, primaryEyeSize: { type: 'NUMBER' },
+                                interOrbitalSpacing: { type: 'NUMBER' }, orbitalDepth: { type: 'NUMBER' }, eyeSlant: { type: 'NUMBER' },
+                                secondaryEyePair: { type: 'NUMBER' }, tertiaryOcelli: { type: 'NUMBER' }, pupilSlitRatio: { type: 'NUMBER' },
+                                scleraDarkness: { type: 'NUMBER' }, browOverhang: { type: 'NUMBER' }, nasalBridgeHeight: { type: 'NUMBER' },
+                                snoutProjection: { type: 'NUMBER' }, breathingGills: { type: 'NUMBER' }, jawWidth: { type: 'NUMBER' },
+                                chinProjection: { type: 'NUMBER' }, mandibleSplit: { type: 'NUMBER' }, cheekboneProminence: { type: 'NUMBER' },
+                                neckThickness: { type: 'NUMBER' }, earSize: { type: 'NUMBER' }, earPointiness: { type: 'NUMBER' },
+                                cranialHornSize: { type: 'NUMBER' }, hornCurvature: { type: 'NUMBER' }, browHorns: { type: 'NUMBER' },
+                                jawTendrils: { type: 'NUMBER' }, tendrilLength: { type: 'NUMBER' }, cheekSpines: { type: 'NUMBER' },
+                                dermalScaleDensity: { type: 'NUMBER' }, chitinousPlating: { type: 'NUMBER' }, vascularVeining: { type: 'NUMBER' },
+                                specularWetness: { type: 'NUMBER' }, metallicLuster: { type: 'NUMBER' }, baseHue: { type: 'NUMBER' },
+                                baseSaturation: { type: 'NUMBER' }, baseLuminance: { type: 'NUMBER' }, biolumIntensity: { type: 'NUMBER' },
+                                biolumHue: { type: 'NUMBER' }, foreheadGlyphs: { type: 'NUMBER' }, summary: { type: 'STRING' }
+                            }
+                        }
+                    }
+                };
+
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${activeKey}`;
+                try {
+                    if (onProgress) onProgress(20, null);
+                    const res = await fetchWithBackoff(url, payload, 2);
+                    const text = res?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (text) {
+                        const p = JSON.parse(text);
+                        const setIfNum = (idx, val) => { if (typeof val === 'number' && !isNaN(val)) initVec[idx] = Math.max(-1, Math.min(1, val)); };
+                        setIfNum(0, p.cranialElongation); setIfNum(1, p.occipitalCrest); setIfNum(2, p.sagittalRidge);
+                        setIfNum(3, p.temporalWidth); setIfNum(4, p.faceLength);
+                        setIfNum(15, p.primaryEyeSize); setIfNum(16, p.interOrbitalSpacing); setIfNum(17, p.orbitalDepth);
+                        setIfNum(18, p.eyeSlant); setIfNum(19, p.secondaryEyePair); setIfNum(20, p.tertiaryOcelli);
+                        setIfNum(21, p.pupilSlitRatio); setIfNum(23, p.scleraDarkness); setIfNum(24, p.browOverhang);
+                        setIfNum(30, p.nasalBridgeHeight); setIfNum(33, p.snoutProjection); setIfNum(35, p.breathingGills);
+                        setIfNum(45, p.jawWidth); setIfNum(46, p.chinProjection); setIfNum(47, p.mandibleSplit);
+                        setIfNum(51, p.cheekboneProminence); setIfNum(59, p.neckThickness);
+                        setIfNum(60, p.earSize); setIfNum(61, p.earPointiness);
+                        setIfNum(66, p.cranialHornSize); setIfNum(67, p.hornCurvature); setIfNum(68, p.browHorns);
+                        setIfNum(69, p.jawTendrils); setIfNum(70, p.tendrilLength); setIfNum(72, p.cheekSpines);
+                        setIfNum(75, p.dermalScaleDensity); setIfNum(76, p.chitinousPlating); setIfNum(78, p.vascularVeining);
+                        setIfNum(84, p.specularWetness); setIfNum(86, p.metallicLuster);
+                        setIfNum(90, p.baseHue); setIfNum(91, p.baseSaturation); setIfNum(92, p.baseLuminance);
+                        setIfNum(105, p.biolumIntensity); setIfNum(106, p.biolumHue); setIfNum(107, p.foreheadGlyphs);
+                        usedVision = true;
+                        visionSummary = p.summary || '';
+                    }
+                } catch (_) {
+                    // Gracefully proceed to real 3D render-loss optimizer
+                }
+            }
+
+            // Refine with real render-loss optimization & compute genuine measured pixel similarity
+            const optResult = await runRenderLossOptimization(initVec, targetRGB, onProgress);
+            const measuredScore = `${optResult.similarityPct.toFixed(1)}%`;
+            const modeLabel = usedVision ? 'Gemini Vision + 3D Render-Loss Solver' : 'Offline 3D Render-Loss Solver';
+            const summaryText = visionSummary
+                ? `${visionSummary} (Measured RMSE: ${optResult.rmse.toFixed(4)})`
+                : `Converged via iterative WebGL analysis-by-synthesis (Measured RMSE: ${optResult.rmse.toFixed(4)}).`;
+
+            return {
+                vector: optResult.vector,
+                mode: modeLabel,
+                confidence: measuredScore,
+                rmse: optResult.rmse,
+                summary: summaryText
+            };
+        }
+
+        // Photorealistic Cinema VFX Synthesis via Gemini 3.1 Flash Image (Image-to-Image from 3D Viewport)
+        async function synthesizePhotorealPortrait() {
+            const activeKey = getActiveApiKey();
+            if (!activeKey) {
+                showToast('Add a Gemini API key in "API / Vector" to use Photoreal VFX Synthesis.', 'warn');
+                document.getElementById('btnOpenAPI').click();
+                return;
+            }
+
+            const box = document.getElementById('synthPreviewBox');
+            const loading = document.getElementById('synthLoading');
+            const img = document.getElementById('synthImg');
+            const actions = document.getElementById('synthActions');
+
+            box.classList.remove('hidden');
+            loading.classList.remove('hidden');
+            img.classList.add('hidden');
+            actions.classList.add('hidden');
+
+            try {
+                // Capture current 3D viewport snapshot
+                renderer.render(scene, camera);
+                const snapDataUrl = renderer.domElement.toDataURL('image/png');
+                const base64Data = snapDataUrl.split(',')[1];
+
+                // Build concise morphological prompt from active 120D vector
+                const traits = [];
+                if (latentVector[0] > 0.3) traits.push('elongated vaulted cranium');
+                if (latentVector[19] > 0.2) traits.push('four distinct alien eyes');
+                if (latentVector[61] > 0.3) traits.push('sculpted pointed alien ears');
+                if (latentVector[66] > 0.2) traits.push('sculpted curved cranial horns');
+                if (latentVector[69] > 0.15) traits.push('organic jaw tendrils');
+                if (latentVector[65] > 0.25) traits.push('swept temporal ear frills');
+                if (latentVector[75] > 0.3) traits.push('fine reptilian micro-scales');
+                if (latentVector[76] > 0.3) traits.push('chitinous bio-armor ridges');
+                if (latentVector[105] > 0.25) traits.push('subtle glowing bioluminescent dermal markings');
+
+                const prompt = `Transform this 3D alien bust render into an ultra-photorealistic, Hollywood VFX close-up studio portrait on a dark obsidian background. Strictly preserve the exact head shape, silhouette, eye count, horns, tendrils, and pose from the input image. Render hyper-detailed realistic alien skin pores, subsurface scattering, moisture sheen, intricate corneal reflections, and cinematic rim lighting. Key traits: ${traits.join(', ') || 'detailed organic xenomorphology'}. Not cartoonish, 85mm cinema lens, photorealistic movie still.`;
+
+                const payload = {
+                    contents: [{
+                        role: 'user',
+                        parts: [
+                            { text: prompt },
+                            { inlineData: { mimeType: 'image/png', data: base64Data } }
+                        ]
+                    }],
+                    generationConfig: {
+                        responseModalities: ['TEXT', 'IMAGE']
+                    }
+                };
+
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=${activeKey}`;
+                const result = await fetchWithBackoff(url, payload, 2);
+                const part = result?.candidates?.[0]?.content?.parts?.find(p => p.inlineData);
+
+                if (!part) throw new Error('No image returned from synthesis');
+                const outUrl = `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
+                img.src = outUrl;
+                document.getElementById('btnDownloadSynth').href = outUrl;
+
+                loading.classList.add('hidden');
+                img.classList.remove('hidden');
+                actions.classList.remove('hidden');
+                showToast('Photoreal VFX portrait synthesized!');
+            } catch (err) {
+                loading.classList.add('hidden');
+                box.classList.add('hidden');
+                showToast('Synthesis unavailable right now. Try again shortly.', 'warn');
+            }
+        }
+
+        // =========================================================================
+        // 8. CITY POPULATION GENERATOR & WAVEFRONT .OBJ EXPORTER
+        // =========================================================================
+        let cityBatchCounter = 1;
+
+        function generateCityBlock(count = 12) {
+            const grid = document.getElementById('cityGrid');
+            const district = document.getElementById('cityDistrictSelect').value;
+            const citySeed = (document.getElementById('citySeedInput')?.value || 'NEO-CITY-01').trim() || 'NEO-CITY-01';
+            grid.innerHTML = '';
+
+            // Save current state so we can restore after rendering thumbnails
+            const savedVec = new Float32Array(latentVector);
+            const savedRot = { ...currentRot };
+            const savedCamZ = currentCamZ;
+
+            // Temporarily align camera for crisp mugshot thumbnails
+            headGroup.rotation.set(0.05, 0.22, 0);
+            camera.position.set(0, 0.05, 3.45);
+
+            for (let i = 0; i < count; i++) {
+                const citizenNum = ((cityBatchCounter - 1) * count) + i + 1;
+                const cid = `CIT-${district.slice(0, 3).toUpperCase()}-${String(citizenNum).padStart(4, '0')}`;
+                const detSeed = `${citySeed}::${district}::${citizenNum}`;
+                const vec = district === 'cohort'
+                    ? generateSameSpeciesIndividual(savedVec, detSeed)
+                    : generateSeededVector(detSeed, district);
+
+                // Morph & render thumbnail
+                latentVector.set(vec);
+                updateHeadGeometry();
+                regeneratePBRTextures();
+                renderer.render(scene, camera);
+                const thumbUrl = renderer.domElement.toDataURL('image/jpeg', 0.82);
+
+                const card = document.createElement('div');
+                card.className = 'group bg-obsidian border border-borderSci hover:border-cyanGlow rounded-xl overflow-hidden cursor-pointer transition flex flex-col';
+                card.innerHTML = `
+                    <div class="relative aspect-square bg-[#05080d] overflow-hidden">
+                        <img src="${thumbUrl}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" alt="${cid}">
+                        <span class="absolute top-1.5 left-1.5 text-[9px] font-mono px-1.5 py-0.5 rounded bg-black/70 text-cyanGlow border border-cyanGlow/30">${cid}</span>
+                    </div>
+                    <div class="p-2 flex items-center justify-between text-[10px] font-mono">
+                        <span class="text-slate-400 uppercase">${district}</span>
+                        <span class="text-amberGlow group-hover:underline">Load &rarr;</span>
+                    </div>
+                `;
+                card.addEventListener('click', () => {
+                    applyVector(vec, cid);
+                    closeAllModals();
+                    showToast(`Loaded Citizen ${cid} into 3D Studio`);
+                });
+                grid.appendChild(card);
+            }
+
+            cityBatchCounter++;
+
+            // Restore user's active specimen
+            latentVector.set(savedVec);
+            updateHeadGeometry();
+            regeneratePBRTextures();
+            headGroup.rotation.set(savedRot.x, savedRot.y, 0);
+            camera.position.set(0, 0.05, savedCamZ);
+        }
+
+        function exportWavefrontOBJ() {
+            let obj = `# EXO-GEN V120 Complete Procedural Alien Head Mesh (Head + Eyes + Ears + Horns + Tendrils)\n# Specimen: ${currentCitizenId}\n`;
+            let vOffset = 1, vtOffset = 1, vnOffset = 1;
+
+            const appendMeshToOBJ = (mesh, groupName) => {
+                if (!mesh || !mesh.visible || !mesh.geometry) return;
+                mesh.updateMatrix();
+                const geo = mesh.geometry;
+                const pos = geo.attributes.position;
+                const norm = geo.attributes.normal;
+                const uv = geo.attributes.uv;
+                const idx = geo.index;
+
+                const normalMat = new THREE.Matrix3().getNormalMatrix(mesh.matrix);
+                const tmpV = new THREE.Vector3();
+                const tmpN = new THREE.Vector3();
+
+                obj += `\ng ${groupName}\n`;
+                for (let i = 0; i < pos.count; i++) {
+                    tmpV.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(mesh.matrix);
+                    obj += `v ${tmpV.x.toFixed(5)} ${tmpV.y.toFixed(5)} ${tmpV.z.toFixed(5)}\n`;
+                }
+                if (uv) {
+                    for (let i = 0; i < uv.count; i++) {
+                        obj += `vt ${uv.getX(i).toFixed(5)} ${uv.getY(i).toFixed(5)}\n`;
+                    }
+                }
+                if (norm) {
+                    for (let i = 0; i < norm.count; i++) {
+                        tmpN.set(norm.getX(i), norm.getY(i), norm.getZ(i)).applyMatrix3(normalMat).normalize();
+                        obj += `vn ${tmpN.x.toFixed(5)} ${tmpN.y.toFixed(5)} ${tmpN.z.toFixed(5)}\n`;
+                    }
+                }
+
+                const fmtVert = (localIdx) => {
+                    const vI = vOffset + localIdx;
+                    const vtI = uv ? (vtOffset + localIdx) : '';
+                    const vnI = norm ? (vnOffset + localIdx) : '';
+                    if (uv && norm) return `${vI}/${vtI}/${vnI}`;
+                    if (norm) return `${vI}//${vnI}`;
+                    if (uv) return `${vI}/${vtI}`;
+                    return `${vI}`;
+                };
+
+                if (idx) {
+                    for (let i = 0; i < idx.count; i += 3) {
+                        obj += `f ${fmtVert(idx.getX(i))} ${fmtVert(idx.getX(i + 1))} ${fmtVert(idx.getX(i + 2))}\n`;
+                    }
+                } else {
+                    for (let i = 0; i < pos.count; i += 3) {
+                        obj += `f ${fmtVert(i)} ${fmtVert(i + 1)} ${fmtVert(i + 2)}\n`;
+                    }
+                }
+
+                vOffset += pos.count;
+                if (uv) vtOffset += uv.count;
+                if (norm) vnOffset += norm.count;
+            };
+
+            appendMeshToOBJ(headMesh, 'head');
+            primaryEyes.forEach((m, i) => appendMeshToOBJ(m, `primary_eye_${i + 1}`));
+            secondaryEyes.forEach((m, i) => appendMeshToOBJ(m, `secondary_eye_${i + 1}`));
+            appendMeshToOBJ(tertiaryEye, 'tertiary_eye');
+            finMeshes.forEach((m, i) => appendMeshToOBJ(m, `ear_frill_${i + 1}`));
+            hornMeshes.forEach((m, i) => appendMeshToOBJ(m, `horn_spine_${i + 1}`));
+            tendrilMeshes.forEach((m, i) => appendMeshToOBJ(m, `tendril_${i + 1}`));
+
+            const blob = new Blob([obj], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${currentCitizenId.toLowerCase()}-120d.obj`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast(`Exported complete 3D mesh (with eyes, ears, horns, UVs & normals): ${a.download}`);
+        }
+            if (idx) {
+                for (let i = 0; i < idx.count; i += 3) {
+                    obj += `f ${idx.getX(i) + 1} ${idx.getX(i + 1) + 1} ${idx.getX(i + 2) + 1}\n`;
+                }
+            }
+
+            const blob = new Blob([obj], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${currentCitizenId.toLowerCase()}-120d.obj`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast(`Exported 3D mesh: ${a.download}`);
+        }
+
+        // =========================================================================
+        // 9. EVENT LISTENERS, MODALS, TOASTS & PUBLIC API
+        // =========================================================================
+        function showToast(msg, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const el = document.createElement('div');
+            const border = type === 'warn' ? 'border-amberGlow/60 text-amber-200' : 'border-cyanGlow/50 text-cyan-100';
+            el.className = `px-3.5 py-2 rounded-lg bg-panel/95 backdrop-blur-md border ${border} text-xs font-mono shadow-xl transition-all duration-300`;
+            el.textContent = msg;
+            container.appendChild(el);
+            setTimeout(() => {
+                el.style.opacity = '0';
+                setTimeout(() => el.remove(), 300);
+            }, 3000);
+        }
+
+        function closeAllModals() {
+            ['modalInvert', 'modalCity', 'modalAPI'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+        }
+
+        function updateAutoSpinBtn() {
+            const btn = document.getElementById('btnToggleAutoSpin');
+            btn.textContent = `Auto-Orbit: ${autoSpin ? 'ON' : 'OFF'}`;
+            btn.classList.toggle('text-cyanGlow', autoSpin);
+            btn.classList.toggle('text-slate-400', !autoSpin);
+        }
+
+        function bindEvents() {
+            // Close modals
+            document.querySelectorAll('.close-modal').forEach(btn => btn.addEventListener('click', closeAllModals));
+            ['modalInvert', 'modalCity', 'modalAPI'].forEach(id => {
+                const m = document.getElementById(id);
+                m.addEventListener('click', (e) => { if (e.target === m) closeAllModals(); });
+            });
+
+            // Randomize Citizen
+            document.getElementById('btnRandomize').addEventListener('click', () => {
+                const districts = ['mixed', 'spire', 'abyss', 'chitin', 'horned'];
+                const d = districts[Math.floor(Math.random() * districts.length)];
+                const id = `EXO-${Math.floor(1000 + Math.random() * 9000)}`;
+                applyVector(generateSeededVector(id + Date.now(), d), id);
+                showToast(`Generated unique citizen ${id} (${d})`);
+            });
+
+            // New Individual (Same Species) - keeps species traits, varies individual FaceGen anatomy
+            document.getElementById('btnSameSpecies').addEventListener('click', () => {
+                const id = `IND-${Math.floor(1000 + Math.random() * 9000)}`;
+                const indVec = generateSameSpeciesIndividual(latentVector, id + Date.now());
+                applyVector(indVec, id);
+                showToast(`Generated distinct individual ${id} of current species`);
+            });
+
+            // Subtle 10% Mutation
+            document.getElementById('btnMutateSmall').addEventListener('click', () => {
+                const v = new Float32Array(latentVector);
+                for (let i = 0; i < 120; i++) {
+                    v[i] = Math.max(-1, Math.min(1, v[i] + (Math.random() - 0.5) * 0.24));
+                }
+                applyVector(v, `${currentCitizenId.split('-')[0]}-M${Math.floor(10 + Math.random() * 89)}`);
+                showToast('Applied 12% latent space mutation');
+            });
+
+            // Reset Vector
+            document.getElementById('btnResetVector').addEventListener('click', () => {
+                applyVector(new Float32Array(120), 'EXO-ZERO');
+                showToast('Reset all 120 dimensions to origin (0.00)');
+            });
+
+            // Dimension Search Filter
+            document.getElementById('dimSearchInput').addEventListener('input', (e) => {
+                const q = e.target.value.trim().toLowerCase();
+                let visible = 0;
+                document.querySelectorAll('.category-block').forEach(block => {
+                    const rows = block.querySelectorAll('.dim-row');
+                    const body = block.querySelector('div.p-2\\.5');
+                    let catMatches = 0;
+                    rows.forEach(r => {
+                        const match = !q || r.dataset.search.includes(q);
+                        r.classList.toggle('hidden', !match);
+                        if (match) { visible++; catMatches++; }
+                    });
+                    block.classList.toggle('hidden', catMatches === 0);
+                    if (q && catMatches > 0) body.classList.remove('hidden');
+                });
+                document.getElementById('visibleDimCount').textContent = `${visible} / 120 Dims`;
+            });
+
+            // Morph Blender
+            document.getElementById('btnLockA').addEventListener('click', () => {
+                slotAVector.set(latentVector);
+                document.getElementById('slotALabel').textContent = `Slot A: ${currentCitizenId}`;
+                showToast(`Locked ${currentCitizenId} to Morph Slot A`);
+            });
+            document.getElementById('btnLockB').addEventListener('click', () => {
+                slotBVector.set(latentVector);
+                document.getElementById('slotBLabel').textContent = `Slot B: ${currentCitizenId}`;
+                showToast(`Locked ${currentCitizenId} to Morph Slot B`);
+            });
+            document.getElementById('morphSlider').addEventListener('input', (e) => {
+                const t = parseFloat(e.target.value) / 100;
+                document.getElementById('morphPctLabel').textContent = `${Math.round(t * 100)}%`;
+                for (let i = 0; i < 120; i++) {
+                    latentVector[i] = slotAVector[i] * (1 - t) + slotBVector[i] * t;
+                }
+                syncSlidersFromVector();
+                updateHeadGeometry();
+                scheduleTextureUpdate(false);
+            });
+
+            // Viewport HUD Controls
+            document.getElementById('btnToggleWireframe').addEventListener('click', (e) => {
+                headMat.wireframe = !headMat.wireframe;
+                e.target.classList.toggle('text-cyanGlow', headMat.wireframe);
+            });
+            document.getElementById('btnToggleAutoSpin').addEventListener('click', () => {
+                autoSpin = !autoSpin;
+                updateAutoSpinBtn();
+            });
+            document.querySelectorAll('.cam-preset-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    autoSpin = false;
+                    updateAutoSpinBtn();
+                    const mode = btn.dataset.cam;
+                    if (mode === 'front') { targetRot = { x: 0.02, y: 0.0 }; targetCamZ = 3.5; }
+                    else if (mode === 'threeQuarter') { targetRot = { x: 0.05, y: 0.55 }; targetCamZ = 3.55; }
+                    else if (mode === 'profile') { targetRot = { x: 0.02, y: 1.48 }; targetCamZ = 3.7; }
+                    else if (mode === 'low') { targetRot = { x: -0.22, y: -0.35 }; targetCamZ = 3.15; }
+                });
+            });
+            document.getElementById('lightingSelect').addEventListener('change', (e) => {
+                const mode = e.target.value;
+                if (mode === 'studio') {
+                    keyLight.color.setHex(0xdbeeff); keyLight.intensity = 2.2;
+                    rimLight.color.setHex(0x38bdf8); rimLight.intensity = 2.6;
+                    fillLight.color.setHex(0xf59e0b); fillLight.intensity = 0.9;
+                } else if (mode === 'cyber') {
+                    keyLight.color.setHex(0xe879f9); keyLight.intensity = 2.1;
+                    rimLight.color.setHex(0x22d3ee); rimLight.intensity = 3.2;
+                    fillLight.color.setHex(0x3b82f6); fillLight.intensity = 1.2;
+                } else if (mode === 'xenon') {
+                    keyLight.color.setHex(0xffffff); keyLight.intensity = 3.0;
+                    rimLight.color.setHex(0x94a3b8); rimLight.intensity = 1.4;
+                    fillLight.color.setHex(0x475569); fillLight.intensity = 0.5;
+                } else if (mode === 'abyss') {
+                    keyLight.color.setHex(0x1e3a5f); keyLight.intensity = 1.1;
+                    rimLight.color.setHex(0x06b6d4); rimLight.intensity = 3.0;
+                    fillLight.color.setHex(0x0f172a); fillLight.intensity = 0.4;
+                }
+            });
+
+            // Photoreal Synthesis & Round-Trip Inversion
+            document.getElementById('btnSynthesizePhoto').addEventListener('click', synthesizePhotorealPortrait);
+            document.getElementById('btnRoundTripInvert').addEventListener('click', async () => {
+                const synthImg = document.getElementById('synthImg');
+                if (!synthImg.src) return;
+                document.getElementById('modalInvert').classList.remove('hidden');
+                await loadTargetForInversion(synthImg.src);
+                document.getElementById('btnRunInversion').click();
+            });
+
+            // Inversion Modal Logic
+            let pendingInvertDataUrl = null;
+            const loadTargetForInversion = async (dataUrl) => {
+                pendingInvertDataUrl = dataUrl;
+                const prev = document.getElementById('invertPreviewImg');
+                await new Promise((resolve) => {
+                    prev.onload = resolve;
+                    prev.onerror = resolve;
+                    prev.src = dataUrl;
+                });
+                prev.classList.remove('hidden');
+                document.getElementById('invertUploadPrompt').classList.add('hidden');
+                document.getElementById('btnRunInversion').disabled = false;
+            };
+
+            document.getElementById('btnOpenInvert').addEventListener('click', () => {
+                document.getElementById('modalInvert').classList.remove('hidden');
+            });
+            document.getElementById('invertFileInput').addEventListener('change', (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => { loadTargetForInversion(ev.target.result); };
+                reader.readAsDataURL(file);
+            });
+            document.getElementById('btnCaptureViewportInvert').addEventListener('click', () => {
+                renderer.render(scene, camera);
+                loadTargetForInversion(renderer.domElement.toDataURL('image/png'));
+            });
+            document.getElementById('btnRunInversion').addEventListener('click', async () => {
+                if (!pendingInvertDataUrl) return;
+                const runBtn = document.getElementById('btnRunInversion');
+                const statusBox = document.getElementById('invertStatusBox');
+                const statusText = document.getElementById('invertStatusText');
+                const prog = document.getElementById('invertProgress');
+                const conf = document.getElementById('invertConfidence');
+                const notes = document.getElementById('invertSummaryNotes');
+
+                runBtn.disabled = true;
+                statusBox.classList.remove('hidden');
+                statusText.textContent = 'Running Real 3D Analysis-by-Synthesis Solver...';
+                conf.textContent = '';
+                notes.textContent = '';
+                prog.style.width = '15%';
+
+                try {
+                    const result = await invertImageTo120D(pendingInvertDataUrl, (pct, liveSim) => {
+                        prog.style.width = `${pct}%`;
+                        if (liveSim !== null) conf.textContent = `Live Similarity: ${liveSim.toFixed(1)}%`;
+                    });
+                    prog.style.width = '100%';
+                    statusText.textContent = `Converged (${result.mode})`;
+                    conf.textContent = `Pixel Similarity: ${result.confidence}`;
+                    notes.textContent = result.summary;
+
+                    applyVector(result.vector, `INV-${Math.floor(1000 + Math.random() * 9000)}`);
+                    showToast(`Inverted image into 120D coordinates (${result.confidence} similarity)`);
+                } catch (err) {
+                    statusText.textContent = `Inversion error: ${err.message}`;
+                    showToast(`Inversion failed: ${err.message}`, 'warn');
+                } finally {
+                    runBtn.disabled = false;
+                }
+            });
+
+            // City Registry Modal
+            document.getElementById('btnOpenCity').addEventListener('click', () => {
+                document.getElementById('modalCity').classList.remove('hidden');
+                if (document.getElementById('cityGrid').children.length === 0) {
+                    setTimeout(() => generateCityBlock(12), 50);
+                }
+            });
+            document.getElementById('btnGenCityBatch').addEventListener('click', () => generateCityBlock(12));
+            document.getElementById('cityDistrictSelect').addEventListener('change', () => {
+                cityBatchCounter = 1;
+                generateCityBlock(12);
+            });
+            document.getElementById('citySeedInput').addEventListener('change', () => {
+                cityBatchCounter = 1;
+                generateCityBlock(12);
+            });
+            document.getElementById('btnExportCityJSON').addEventListener('click', () => {
+                const district = document.getElementById('cityDistrictSelect').value;
+                const citySeed = (document.getElementById('citySeedInput')?.value || 'NEO-CITY-01').trim() || 'NEO-CITY-01';
+                const citizens = window.ExoGenAPI.generateCityVectors(1000, citySeed, district);
+                const blob = new Blob([JSON.stringify({ seed: citySeed, district, dimensions: 120, count: citizens.length, citizens }, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `exogen-city-1000-${district}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                showToast('Exported 1,000 deterministic 120D citizen genomes (.JSON)');
+            });
+
+            // API & Vector Modal (including Standalone API Key Management)
+            document.getElementById('btnOpenAPI').addEventListener('click', () => {
+                updateApiKeyStatusUI();
+                document.getElementById('apiVectorTextarea').value = JSON.stringify(
+                    Array.from(latentVector).map(n => Number(n.toFixed(4)))
+                );
+                document.getElementById('modalAPI').classList.remove('hidden');
+            });
+            document.getElementById('btnSaveApiKey').addEventListener('click', () => {
+                const key = document.getElementById('apiKeyInput').value.trim();
+                if (!key) {
+                    showToast('Please paste a valid Gemini API key first.', 'warn');
+                    return;
+                }
+                localStorage.setItem(LS_KEY_NAME, key);
+                updateApiKeyStatusUI();
+                showToast('Saved Gemini API key locally in browser.');
+            });
+            document.getElementById('btnClearApiKey').addEventListener('click', () => {
+                localStorage.removeItem(LS_KEY_NAME);
+                document.getElementById('apiKeyInput').value = '';
+                updateApiKeyStatusUI();
+                showToast('Cleared Gemini API key (Offline Mode active).');
+            });
+            document.getElementById('btnCopyVector').addEventListener('click', () => {
+                const ta = document.getElementById('apiVectorTextarea');
+                ta.select();
+                document.execCommand('copy');
+                showToast('Copied 120D JSON vector to clipboard');
+            });
+            document.getElementById('btnApplyVector').addEventListener('click', () => {
+                try {
+                    const parsed = JSON.parse(document.getElementById('apiVectorTextarea').value);
+                    if (!Array.isArray(parsed) || parsed.length !== 120) {
+                        throw new Error('Vector must be an array of exactly 120 numbers.');
+                    }
+                    applyVector(parsed, `API-${Math.floor(1000 + Math.random() * 9000)}`);
+                    closeAllModals();
+                    showToast('Applied custom 120D vector via API');
+                } catch (err) {
+                    showToast(`Invalid vector: ${err.message}`, 'warn');
+                }
+            });
+
+            // Export .OBJ
+            document.getElementById('btnExportOBJ').addEventListener('click', exportWavefrontOBJ);
+        }
+
+        // Expose Programmatic SDK on window.ExoGenAPI
+        window.ExoGenAPI = {
+            dimensions: DIMENSIONS,
+            setApiKey: (key) => {
+                if (key) localStorage.setItem(LS_KEY_NAME, String(key).trim());
+                else localStorage.removeItem(LS_KEY_NAME);
+                updateApiKeyStatusUI();
+            },
+            getVector: () => Array.from(latentVector),
+            setVector: (arr, id = 'API-CUSTOM') => {
+                if (!arr || arr.length !== 120) throw new Error('Expected 120-length vector');
+                applyVector(arr, id);
+            },
+            randomize: (seed = Date.now(), district = 'mixed') => {
+                const v = generateSeededVector(seed, district);
+                applyVector(v, `API-${String(seed).slice(-4)}`);
+                return Array.from(v);
+            },
+            interpolate: (vecA, vecB, t = 0.5) => {
+                return Array.from({ length: 120 }, (_, i) => vecA[i] * (1 - t) + vecB[i] * t);
+            },
+            generateIndividual: (baseVec = latentVector, seed = Date.now()) => {
+                const v = generateSameSpeciesIndividual(baseVec, seed);
+                applyVector(v, `IND-${String(seed).slice(-4)}`);
+                return Array.from(v);
+            },
+            generateCityVectors: (count = 1000, citySeed = 'exo-city', district = 'mixed') => {
+                const out = [];
+                const baseSnap = new Float32Array(latentVector);
+                for (let i = 0; i < count; i++) {
+                    const id = `CIT-${String(i + 1).padStart(5, '0')}`;
+                    const v = district === 'cohort'
+                        ? generateSameSpeciesIndividual(baseSnap, `${citySeed}-${i}`)
+                        : generateSeededVector(`${citySeed}-${i}`, district);
+                    out.push({ id, vector: Array.from(v).map(n => Number(n.toFixed(4))) });
+                }
+                return out;
+            },
+            invertImageBase64: async (dataUrl) => {
+                const res = await invertImageTo120D(dataUrl);
+                applyVector(res.vector, 'API-INV');
+                return { ...res, vector: Array.from(res.vector) };
+            },
+            exportOBJ: exportWavefrontOBJ
+        };
+
+        // =========================================================================
+        // 10. ANIMATION LOOP & BOOTSTRAP
+        // =========================================================================
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = clock.getDelta();
+            const elapsed = clock.getElapsedTime();
+
+            if (autoSpin && !isDragging) {
+                targetRot.y += dt * 0.28;
+            }
+
+            // Smooth damped orbit & zoom
+            currentRot.x += (targetRot.x - currentRot.x) * 0.1;
+            currentRot.y += (targetRot.y - currentRot.y) * 0.1;
+            currentCamZ += (targetCamZ - currentCamZ) * 0.1;
+
+            if (headGroup) {
+                headGroup.rotation.x = currentRot.x;
+                headGroup.rotation.y = currentRot.y;
+                // Subtle organic breathing motion
+                headGroup.position.y = Math.sin(elapsed * 1.6) * 0.014;
+            }
+
+            // Bioluminescent pulse animation driven by Dim 110 (Biolum Pulse Speed)
+            const biolumInt = Math.max(0, (latentVector[105] + 0.15) / 1.15);
+            if (headMat && biolumInt > 0.08) {
+                const pulseSpeed = 1.0 + (latentVector[110] + 1) * 2.5;
+                headMat.emissiveIntensity = biolumInt * (0.85 + 0.35 * Math.sin(elapsed * pulseSpeed));
+            }
+
+            if (camera) {
+                camera.position.z = currentCamZ;
+            }
+
+            if (renderer && scene && camera) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        window.onload = function() {
+            buildSliderRack();
+            buildArchetypeButtons();
+            initThreeScene();
+            bindEvents();
+
+            // Load flagship 4-eyed bioluminescent Voss Envoy archetype on startup
+            const initialVec = generateSeededVector(ARCHETYPES[0].seed, ARCHETYPES[0].district);
+            slotAVector.set(initialVec);
+            slotBVector.set(generateSeededVector(ARCHETYPES[1].seed, ARCHETYPES[1].district));
+            updateApiKeyStatusUI();
+            applyVector(initialVec, 'EXO-VOSS-01');
+
+            animate();
+        };
+    })();
+    </script>
+</body>
+</html>

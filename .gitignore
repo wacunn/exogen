@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+*.blend1
+data/
+look/
+stimuli/
+inversions/
