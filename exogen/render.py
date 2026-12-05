@@ -11,12 +11,23 @@ import platform
 import sys
 from dataclasses import dataclass
 import numpy as np
-import bpy
-import bmesh
+
+bpy = None
+bmesh = None
+
+
+def _ensure_bpy():
+    global bpy, bmesh
+    if bpy is None:
+        import bpy as _bpy
+        import bmesh as _bmesh
+        bpy = _bpy
+        bmesh = _bmesh
 
 from .geometry import build_parts
 from .latent import normalize_cats
 from .textures import skin_textures, eye_texture, hsl
+from .fast_gpu import gpu_available, skin_textures_gpu, eye_texture_gpu
 
 PREFIX = "EXOGEN_"
 
@@ -46,6 +57,7 @@ LIGHT_PRESETS = {
 
 QUALITY = {
     # name: (engine, size, samples, texture_size)
+    "realtime": ("EEVEE", 384, 8, 512),
     "preview": ("EEVEE", 384, 16, 1024),
     "draft": ("CYCLES", 384, 24, 1024),
     "final": ("CYCLES", 768, 128, 2048),
@@ -66,11 +78,18 @@ class RenderSettings:
     threads: int = 0              # 0 = all cores
     denoise: bool = True
     seed: int = 0
+    texture_backend: str = "auto"  # "auto" (PyTorch MPS/CUDA when available), "gpu", or "numpy"
+    mesh_lod: str = "high"         # "high" (224x168 foveated) or "fast" (144x108 foveated)
+    file_format: str = "PNG"       # "PNG" or "JPEG"
+    png_compression: int = 15      # 0..100 (15 = fast zlib level ~2, ~3x faster disk write than default 50+)
+    jpeg_quality: int = 94
 
 
 def settings_for(quality: str, **overrides) -> RenderSettings:
     engine, size, samples, tex = QUALITY[quality]
     kw = dict(engine=engine, size=size, samples=samples, texture_size=tex)
+    if quality == "realtime":
+        kw["mesh_lod"] = "fast"
     kw.update({k: v for k, v in overrides.items() if v is not None})
     return RenderSettings(**kw)
 
@@ -98,12 +117,14 @@ class AlienRenderer:
     `own_scene=False` (the add-on) builds into the current scene without touching user objects."""
 
     def __init__(self, settings: RenderSettings | None = None, own_scene: bool = True):
+        _ensure_bpy()
         self.s = settings or RenderSettings()
         if own_scene:
             bpy.ops.wm.read_factory_settings(use_empty=True)
         self.scene = bpy.context.scene
         self._images, self._mats = {}, {}
         self._objects = {}
+        self._emit_dirty = True
         self.apply_settings()
         self._setup_world_camera_lights()
         self._build_materials()
@@ -154,7 +175,13 @@ class AlienRenderer:
                 sc.cycles.device = "CPU"
         sc.render.resolution_x = sc.render.resolution_y = s.size
         sc.render.resolution_percentage = 100
-        sc.render.image_settings.file_format = "PNG"
+        fmt = s.file_format.upper()
+        if fmt in ("JPG", "JPEG"):
+            sc.render.image_settings.file_format = "JPEG"
+            sc.render.image_settings.quality = int(s.jpeg_quality)
+        else:
+            sc.render.image_settings.file_format = "PNG"
+            sc.render.image_settings.compression = int(s.png_compression)
         sc.render.image_settings.color_mode = "RGB"
         sc.view_settings.view_transform = "AgX"
         sc.view_settings.look = "AgX - Medium High Contrast"
@@ -313,6 +340,21 @@ class AlienRenderer:
         img.pixels.foreach_set(rgba.ravel())
         img.update()
 
+    def _set_pixels_packed(self, name: str, flat_rgba: np.ndarray, size: int):
+        img = self._images[name]
+        if (img.size[0], img.size[1]) != (size, size):
+            img.scale(size, size)
+        img.pixels.foreach_set(flat_rgba)
+        img.update()
+
+    def _use_gpu_textures(self) -> bool:
+        tb = self.s.texture_backend.lower()
+        if tb == "numpy":
+            return False
+        if tb == "gpu":
+            return gpu_available()
+        return gpu_available()
+
     def _new_object(self, part):
         me = bpy.data.meshes.new(PREFIX + part.name)
         me.from_pydata(_to_blender(part.verts).tolist(), [], [tuple(f) for f in part.faces])
@@ -346,7 +388,7 @@ class AlienRenderer:
             bpy.data.meshes.remove(me)
 
     def update_geometry(self, v, cats: dict[str, str] | None = None):
-        parts = build_parts(np.asarray(v, float), cats=cats)
+        parts = build_parts(np.asarray(v, float), cats=cats, lod=self.s.mesh_lod)
         names = {p.name for p in parts}
         for name in [n for n in list(self._objects) if n not in names]:
             self._remove(name)
@@ -363,12 +405,33 @@ class AlienRenderer:
     def update_textures(self, v, cats: dict[str, str] | None = None):
         v = np.asarray(v, float)
         cats = normalize_cats(cats, v)
-        albedo, bump, rough, emit, prm = skin_textures(v, self.s.texture_size, cats=cats)
-        self._set_pixels("albedo", albedo)
-        self._set_pixels("bump", bump)
-        self._set_pixels("rough", rough)
-        self._set_pixels("emit", emit)
-        self._set_pixels("eye", eye_texture(v, 512, cats=cats))
+        T = self.s.texture_size
+        eye_sz = 256 if T <= 512 else 512
+
+        if self._use_gpu_textures():
+            albedo_p, bump_p, rough_p, emit_p, prm = skin_textures_gpu(v, T, cats=cats, pack_blender_rgba=True)
+            self._set_pixels_packed("albedo", albedo_p, T)
+            self._set_pixels_packed("bump", bump_p, T)
+            self._set_pixels_packed("rough", rough_p, T)
+            if emit_p is not None:
+                self._set_pixels_packed("emit", emit_p, T)
+                self._emit_dirty = True
+            elif self._emit_dirty:
+                self._set_pixels_packed("emit", np.zeros(T * T * 4, dtype=np.float32), T)
+                self._emit_dirty = False
+            if cats["eye_count"] != "0":
+                eye_p = eye_texture_gpu(v, eye_sz, cats=cats, pack_blender_rgba=True)
+                self._set_pixels_packed("eye", eye_p, eye_sz)
+        else:
+            albedo, bump, rough, emit, prm = skin_textures(v, T, cats=cats)
+            self._set_pixels("albedo", albedo)
+            self._set_pixels("bump", bump)
+            self._set_pixels("rough", rough)
+            if prm["emission_strength"] > 0.0 or self._emit_dirty:
+                self._set_pixels("emit", emit)
+                self._emit_dirty = prm["emission_strength"] > 0.0
+            if cats["eye_count"] != "0":
+                self._set_pixels("eye", eye_texture(v, eye_sz, cats=cats))
 
         b = self._skin_nodes["bsdf"]
         b.inputs["Metallic"].default_value = prm["metallic"]

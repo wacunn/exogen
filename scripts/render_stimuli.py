@@ -34,7 +34,7 @@ ap.add_argument("--base", default=None, help=".json or .npy genome: render new i
 ap.add_argument("--uncorrelated-frac", type=float, default=0.0, help="fraction of prior-free hybrid draws")
 ap.add_argument("--seed", default="stimuli")
 ap.add_argument("--views", type=float, nargs="+", default=[0.0])
-ap.add_argument("--quality", default="draft", choices=["preview", "draft", "final"])
+ap.add_argument("--quality", default="draft", choices=["realtime", "preview", "draft", "final"])
 ap.add_argument("--engine", default=None, choices=["EEVEE", "CYCLES"])
 ap.add_argument("--size", type=int, default=None)
 ap.add_argument("--samples", type=int, default=None)
@@ -42,6 +42,8 @@ ap.add_argument("--texture-size", type=int, default=None)
 ap.add_argument("--lighting", default="studio")
 ap.add_argument("--background", type=float, nargs=3, default=[0.02, 0.025, 0.03])
 ap.add_argument("--device", default="AUTO", help="AUTO uses Metal on Apple silicon")
+ap.add_argument("--workers", type=int, default=1, help="parallel render worker processes")
+ap.add_argument("--format", default="png", choices=["png", "jpg"])
 ap.add_argument("--sheet", action="store_true", help="also write a contact sheet")
 a = ap.parse_args()
 
@@ -66,7 +68,7 @@ elif a.species:
 else:
     vecs, cat_idx, labels = sample_population_genomes(a.n, a.seed, uncorrelated_frac=a.uncorrelated_frac)
 
-r = AlienRenderer(settings_for(
+settings = settings_for(
     a.quality,
     engine=a.engine,
     size=a.size,
@@ -75,9 +77,12 @@ r = AlienRenderer(settings_for(
     lighting=a.lighting,
     background=tuple(a.background),
     device=a.device,
-))
+    file_format="JPEG" if a.format == "jpg" else "PNG",
+)
 
+ext = "jpg" if a.format == "jpg" else "png"
 paths = []
+jobs = []
 with open(os.path.join(a.out, "vectors.csv"), "w", newline="") as f:
     w = csv.writer(f)
     w.writerow(["stimulus_id", "species", "yaw_deg", "file", *CAT_NAMES, *DIM_NAMES])
@@ -85,10 +90,23 @@ with open(os.path.join(a.out, "vectors.csv"), "w", newline="") as f:
         cats_d = indices_to_cats(cat_idx[i])
         cat_vals = [cats_d[cid] for cid in CAT_NAMES]
         for yaw in a.views:
-            fn = f"alien_{i:04d}_yaw{int(yaw):+d}.png"
-            r.render(v, os.path.join(a.out, fn), yaw_deg=yaw, cats=cats_d)
+            fn = f"alien_{i:04d}_yaw{int(yaw):+d}.{ext}"
             paths.append(fn)
+            jobs.append((v, cats_d, os.path.join(a.out, fn), float(yaw)))
             w.writerow([f"alien_{i:04d}", labels[i], yaw, fn, *cat_vals, *[f"{x:.4f}" for x in v]])
+
+if a.workers <= 1:
+    r = AlienRenderer(settings)
+    for v, cats_d, full_p, yaw in jobs:
+        r.render(v, full_p, yaw_deg=yaw, cats=cats_d)
+else:
+    from exogen.realtime import AlienRenderPool
+    with AlienRenderPool(n_workers=a.workers, settings=settings) as pool:
+        pool.render_batch(
+            [(j[0], j[1]) for j in jobs],
+            [j[2] for j in jobs],
+            yaw_deg=[j[3] for j in jobs],
+        )
 
 np.save(os.path.join(a.out, "vectors.npy"), vecs)
 np.save(os.path.join(a.out, "cats.npy"), cat_idx)

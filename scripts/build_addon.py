@@ -10,6 +10,6 @@ out = os.path.join(root, "dist", "exogen_blender_addon.zip")
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     for fn in ("__init__.py", "blender_manifest.toml"):
         z.write(os.path.join(root, "blender_addon", fn), fn)
-    for fn in ("__init__.py", "latent.py", "geometry.py", "textures.py", "render.py"):
+    for fn in ("__init__.py", "latent.py", "geometry.py", "textures.py", "fast_gpu.py", "render.py", "realtime.py"):
         z.write(os.path.join(root, "exogen", fn), f"exogen/{fn}")
 print("wrote", os.path.abspath(out))

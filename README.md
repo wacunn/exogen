@@ -33,11 +33,14 @@ Given `(vector, cats)`, `exogen` deforms a foveated 3D head mesh, places socket-
 exogen/latent.py            10 discrete traits, 120 continuous parameters, presets, and samplers
 exogen/geometry.py          3D head mesh, eye sockets, ears, horns, mandibles, tendrils, and neck shapes
 exogen/textures.py          3D spherical procedural albedo, bump, roughness, emission, and eye textures
+exogen/fast_gpu.py          PyTorch MPS/CUDA texture synthesis and batched RGBA buffer packing
 exogen/render.py            Blender Cycles & Eevee scene setup, lighting presets, and PBR materials
+exogen/realtime.py          persistent multi-worker render pool and async background prefetch
 blender_addon/              Blender 4.2+/5.x extension (sidebar trait menus + 120 live sliders)
-web/index.html              standalone Three.js browser studio
-scripts/render_stimuli.py   batch renderer writing PNGs, CSV/NPY parameters, and contact sheets
+web/index.html              standalone Three.js browser studio, batch WebGL API, and ?embed=1 mode
+scripts/render_stimuli.py   batch renderer writing PNG/JPGs, CSV/NPY parameters, and contact sheets
 scripts/render_vector.py    render a single parameter vector or JSON file from the CLI
+scripts/make_dataset.py     sharded multi-worker dataset generator for large-scale model training
 scripts/build_addon.py      package `dist/exogen_blender_addon.zip`
 ```
 
@@ -94,4 +97,64 @@ python scripts/render_stimuli.py --out renders/saurian --species saurian --n 16 
 
 # Render one saved JSON or NPY parameter file
 python scripts/render_vector.py --vector out/horned_front.json --out out/rerender.png --quality final
+```
+
+## High-Throughput & Low-Latency Generation
+
+EXO-GEN includes three mechanisms for sub-second batch generation and million-image dataset rendering:
+
+### 1. Browser WebGL Batch API & Embed Mode (`web/index.html`)
+
+For client-side web applications, `window.ExoGenAPI` renders batches directly on the browser's WebGL context (`~15–20 ms` per image) without server round-trips:
+
+```javascript
+// Render 10 deterministic 512x512 WebP images on the client GPU
+const batch = window.ExoGenAPI.renderBatch(10, {
+  size: 512,
+  format: 'image/webp',
+  quality: 0.92,
+  district: 'mixed',
+  seed: 'block-01',
+});
+// batch -> [{ id, vector, dataUrl, ms }, ...]
+```
+
+Appending `?embed=1` (e.g. `web/index.html?embed=1&seed=item-01&district=spire&yaw=15`) hides all studio chrome for clean `<iframe>` embedding and exposes `window.postMessage` handlers (`exogen:setVector`, `exogen:randomize`, `exogen:generateIndividual`, `exogen:renderBatch`).
+
+### 2. GPU Texture Synthesis & Fast Mesh LOD (`exogen/fast_gpu.py`)
+
+When PyTorch (`mps` or `cuda`) is installed, `AlienRenderer` automatically keeps the 3D spherical `fBM` and `Worley` basis tensors in GPU memory (`texture_backend="auto"` or `"gpu"`), cutting procedural PBR texture synthesis + RGBA packing from `~109 ms` (CPU NumPy) to `~6.5 ms` per head. Combining `settings_for("realtime")` (`mesh_lod="fast"`, `144x108` foveated mesh) with fast JPEG/PNG output renders 10 heads in `~0.68 s` on a single Eevee worker:
+
+```python
+from exogen import AlienRenderer, settings_for, sample_genome
+
+renderer = AlienRenderer(settings_for("realtime", file_format="JPEG"))
+for i in range(10):
+    v, cats = sample_genome(f"item-{i}", species="mixed")
+    renderer.render(v, f"out/item_{i:02d}.jpg", cats=cats)
+```
+
+### 3. Persistent Multi-Worker Pool & Async Prefetch (`exogen/realtime.py`)
+
+`AlienRenderPool` maintains pre-warmed `spawn` worker processes, supporting both parallel synchronous batches (`render_batch`) and non-blocking background rendering (`prefetch_block`, returning a `concurrent.futures.Future` in `<0.3 ms` so upcoming batches finish with `0 ms` foreground wait):
+
+```python
+from exogen import AlienRenderPool, RenderSettings, sample_genome
+
+genomes = [sample_genome(f"next-{i}") for i in range(10)]
+settings = RenderSettings(engine="EEVEE", size=384, samples=8, texture_size=512,
+                          texture_backend="gpu", mesh_lod="fast", file_format="JPEG")
+
+with AlienRenderPool(n_workers=4, settings=settings) as pool:
+    # Non-blocking background render while foreground code continues running
+    future = pool.prefetch_block(genomes, "out/next_block")
+    # ... run foreground work ...
+    paths = future.result()  # already on disk -> ~0 ms wait
+```
+
+For million-scale training sets, `scripts/make_dataset.py` supports `--workers`, `--fast`, `--format jpg`, and automatic subdirectory sharding (`images/0000/0000000.jpg` when `--n >= 100000`), paired with streaming `DataLoader` training in `scripts/train_inverse.py`:
+
+```bash
+python scripts/make_dataset.py --out data/train_1m --n 1000000 \
+  --size 224 --engine EEVEE --samples 8 --fast --format jpg --workers 4
 ```

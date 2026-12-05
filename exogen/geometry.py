@@ -540,7 +540,7 @@ def _carve_sockets_and_place_eyes(v: np.ndarray, cats: dict[str, str], nx, ny, n
         enx, eny = sp["nx"], sp["ny"]
         enz = float(np.sqrt(max(0.06, 1.0 - enx * enx - eny * eny)))
         # Sample exact pre-socket facial surface depth at this eye's center
-        near = (np.abs(nx - enx) < 0.032) & (np.abs(ny - eny) < 0.032) & (nz > 0.0)
+        near = (np.abs(nx - enx) < 0.036) & (np.abs(ny - eny) < 0.036) & (nz > 0.0)
         if np.any(near):
             w_near = np.exp(-(((nx[near] - enx) / 0.016) ** 2 + ((ny[near] - eny) / 0.016) ** 2))
             w_near /= w_near.sum() + 1e-12
@@ -654,7 +654,23 @@ def _carve_sockets_and_place_eyes(v: np.ndarray, cats: dict[str, str], nx, ny, n
     return x, y, z, placed
 
 
-def build_head_and_eyes(v: np.ndarray, cats: dict[str, str] | None = None, ws: int = 224, hs: int = 168) -> list[Part]:
+HEAD_LOD_RES = {
+    "high": (224, 168),
+    "fast": (144, 108),
+}
+
+
+def build_head_and_eyes(
+    v: np.ndarray,
+    cats: dict[str, str] | None = None,
+    ws: int | None = None,
+    hs: int | None = None,
+    lod: str = "high",
+) -> list[Part]:
+    if ws is None or hs is None:
+        ws_d, hs_d = HEAD_LOD_RES.get(lod, HEAD_LOD_RES["high"])
+        ws = ws_d if ws is None else ws
+        hs = hs_d if hs is None else hs
     cats = normalize_cats(cats, v)
     n, loop_uvs, faces = _uv_sphere(ws, hs, foveated=True)
     nx, ny, nz = n[:, 0].copy(), n[:, 1].copy(), n[:, 2].copy()
@@ -664,12 +680,12 @@ def build_head_and_eyes(v: np.ndarray, cats: dict[str, str] | None = None, ws: i
     x, y, z, placed_eyes = _carve_sockets_and_place_eyes(v, cats, nx, ny, nz, x, y, z)
 
     head_part = Part("head", np.stack([x, y, z], -1), faces, None, "skin", loop_uvs=loop_uvs, closed=True)
-    eye_parts = _build_eye_parts(placed_eyes, cats["eye_type"])
+    eye_parts = _build_eye_parts(placed_eyes, cats["eye_type"], lod=lod)
     return [head_part, *eye_parts]
 
 
-def build_head(v: np.ndarray, cats: dict[str, str] | None = None, ws: int = 224, hs: int = 168) -> Part:
-    return build_head_and_eyes(v, cats=cats, ws=ws, hs=hs)[0]
+def build_head(v: np.ndarray, cats: dict[str, str] | None = None, ws: int | None = None, hs: int | None = None, lod: str = "high") -> Part:
+    return build_head_and_eyes(v, cats=cats, ws=ws, hs=hs, lod=lod)[0]
 
 
 # ---------------------------------------------------------------- transforms
@@ -686,10 +702,11 @@ def _xform(verts, pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1)):
 
 
 # ---------------------------------------------------------------- eyes
-@lru_cache(maxsize=2)
-def _eye_unit_mesh(corneal_bulge: bool = True):
+@lru_cache(maxsize=4)
+def _eye_unit_mesh(corneal_bulge: bool = True, lod: str = "high"):
     """Unit-radius eye mesh with convex corneal dome in front (+z) for realistic specular catchlights."""
-    n, _, faces = _uv_sphere(56, 42, foveated=False)
+    ews, ehs = (40, 30) if lod == "fast" else (56, 42)
+    n, _, faces = _uv_sphere(ews, ehs, foveated=False)
     verts = n.copy()
     if corneal_bulge:
         # Subtle anatomical corneal dome bulge over anterior pole (r_xy < 0.52, z > 0)
@@ -702,10 +719,10 @@ def _eye_unit_mesh(corneal_bulge: bool = True):
     return verts, loop_uv, faces
 
 
-def _build_eye_parts(placed_eyes: list[dict], eye_type: str) -> list[Part]:
+def _build_eye_parts(placed_eyes: list[dict], eye_type: str, lod: str = "high") -> list[Part]:
     if not placed_eyes:
         return []
-    base, uv, faces = _eye_unit_mesh(corneal_bulge=(eye_type in ("lidded", "lidless")))
+    base, uv, faces = _eye_unit_mesh(corneal_bulge=(eye_type in ("lidded", "lidless")), lod=lod)
     parts = []
     for sp in placed_eyes:
         parts.append(Part(
@@ -1049,7 +1066,7 @@ def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None) -> list[
     return parts
 
 
-def build_parts(v: np.ndarray, cats: dict[str, str] | None = None) -> list[Part]:
+def build_parts(v: np.ndarray, cats: dict[str, str] | None = None, lod: str = "high") -> list[Part]:
     v = np.asarray(v, dtype=np.float64)
     cats = normalize_cats(cats, v)
-    return [*build_head_and_eyes(v, cats), *build_ears(v, cats), *build_appendages(v, cats)]
+    return [*build_head_and_eyes(v, cats, lod=lod), *build_ears(v, cats), *build_appendages(v, cats)]

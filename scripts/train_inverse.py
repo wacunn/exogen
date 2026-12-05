@@ -20,6 +20,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
+from torch.utils.data import DataLoader, Dataset
 from exogen.latent import (
     CAT_NAMES,
     CAT_SIZES,
@@ -232,27 +233,75 @@ def apply_ood_vae_corruptions(xb: torch.Tensor, yb: torch.Tensor, mb: torch.Tens
     return xb.clamp(0.0, 1.0), yb, mb
 
 
-def discover_rendered_indices(folder: str, max_len: int, limit: int | None = None) -> np.ndarray:
+def discover_rendered_files(folder: str, max_len: int, limit: int | None = None) -> tuple[np.ndarray, list[str]]:
+    """Discover rendered `.png` or `.jpg` files in either flat `images/` or sharded `images/0000/` layout."""
     img_dir = os.path.join(folder, "images")
-    avail = []
-    for fn in sorted(os.listdir(img_dir)):
-        if fn.endswith(".png") and fn[:-4].isdigit():
-            idx = int(fn[:-4])
-            if idx < max_len:
-                avail.append(idx)
+    entries: list[tuple[int, str]] = []
+    for entry in sorted(os.scandir(img_dir), key=lambda e: e.name):
+        if entry.is_file():
+            stem, ext = os.path.splitext(entry.name)
+            if ext.lower() in (".png", ".jpg", ".jpeg") and stem.isdigit():
+                idx = int(stem)
+                if idx < max_len:
+                    entries.append((idx, entry.path))
+        elif entry.is_dir() and entry.name.isdigit():
+            for sub in sorted(os.scandir(entry.path), key=lambda e: e.name):
+                if sub.is_file():
+                    stem, ext = os.path.splitext(sub.name)
+                    if ext.lower() in (".png", ".jpg", ".jpeg") and stem.isdigit():
+                        idx = int(stem)
+                        if idx < max_len:
+                            entries.append((idx, sub.path))
+    entries.sort(key=lambda t: t[0])
     if limit is not None:
-        avail = avail[:limit]
-    return np.array(avail, dtype=np.int64)
+        entries = entries[:limit]
+    indices = np.array([t[0] for t in entries], dtype=np.int64)
+    paths = [t[1] for t in entries]
+    return indices, paths
 
 
-def load_images(folder: str, indices: np.ndarray, size: int) -> np.ndarray:
-    arr = np.zeros((len(indices), 3, size, size), np.uint8)
-    for k, i in enumerate(indices):
-        im = Image.open(os.path.join(folder, "images", f"{int(i):06d}.png")).convert("RGB")
+def discover_rendered_indices(folder: str, max_len: int, limit: int | None = None) -> np.ndarray:
+    return discover_rendered_files(folder, max_len, limit=limit)[0]
+
+
+def load_images_from_paths(paths: list[str], size: int) -> np.ndarray:
+    arr = np.zeros((len(paths), 3, size, size), np.uint8)
+    for k, p in enumerate(paths):
+        im = Image.open(p).convert("RGB")
         if im.size != (size, size):
             im = im.resize((size, size), Image.BILINEAR)
         arr[k] = np.asarray(im).transpose(2, 0, 1)
     return arr
+
+
+def load_images(folder: str, indices: np.ndarray, size: int) -> np.ndarray:
+    _, paths = discover_rendered_files(folder, int(indices.max()) + 1 if len(indices) else 0)
+    path_map = {int(os.path.splitext(os.path.basename(p))[0]): p for p in paths}
+    return load_images_from_paths([path_map[int(i)] for i in indices], size)
+
+
+class ExoGenDiskDataset(Dataset):
+    """Streaming on-disk dataset supporting million-image runs in constant host RAM."""
+
+    def __init__(self, paths: list[str], V: np.ndarray, C: np.ndarray, M: np.ndarray, size: int):
+        self.paths = paths
+        self.V = V
+        self.C = C
+        self.M = M
+        self.size = size
+
+    def __len__(self) -> int:
+        return len(self.paths)
+
+    def __getitem__(self, k: int):
+        im = Image.open(self.paths[k]).convert("RGB")
+        if im.size != (self.size, self.size):
+            im = im.resize((self.size, self.size), Image.BILINEAR)
+        x = torch.from_numpy(np.asarray(im, dtype=np.uint8).transpose(2, 0, 1).copy())
+        y = torch.from_numpy(np.asarray(self.V[k], dtype=np.float32).copy())
+        c = torch.from_numpy(np.asarray(self.C[k], dtype=np.int64).copy())
+        m = torch.from_numpy(np.asarray(self.M[k], dtype=np.float32).copy())
+        return x, y, c, m
 
 
 def device() -> torch.device:
@@ -287,6 +336,10 @@ if __name__ == "__main__":
     ap.add_argument("--val-frac", type=float, default=0.15)
     ap.add_argument("--no-ood-aug", action="store_true", help="disable VAE/off-manifold corruption curriculum")
     ap.add_argument("--n", type=int, default=None, help="use at most n rendered images")
+    ap.add_argument("--preload-max", type=int, default=25000,
+                    help="preload images into RAM when dataset <= preload-max; otherwise stream via DataLoader")
+    ap.add_argument("--stream", action="store_true", help="force streaming DataLoader regardless of dataset size")
+    ap.add_argument("--num-workers", type=int, default=4, help="DataLoader worker processes when streaming from disk")
     ap.add_argument("--threads", type=int, default=0)
     a = ap.parse_args()
     if a.threads:
@@ -294,71 +347,125 @@ if __name__ == "__main__":
     torch.manual_seed(0)
     os.makedirs(a.out, exist_ok=True)
 
-    V_all = np.load(os.path.join(a.data, "vectors.npy")).astype(np.float32)
-    indices = discover_rendered_indices(a.data, len(V_all), limit=a.n)
+    V_mmap = np.load(os.path.join(a.data, "vectors.npy"), mmap_mode="r")
+    indices, all_paths = discover_rendered_files(a.data, len(V_mmap), limit=a.n)
     assert len(indices) >= 16, f"Found only {len(indices)} rendered images in {a.data}/images"
 
-    X = load_images(a.data, indices, a.size)
-    V = V_all[indices]
+    V = np.asarray(V_mmap[indices], dtype=np.float32)
 
     cats_path = os.path.join(a.data, "cats.npy")
     has_cats = os.path.exists(cats_path)
     if has_cats:
-        C = np.load(cats_path).astype(np.int64)[indices]
+        C = np.asarray(np.load(cats_path, mmap_mode="r")[indices], dtype=np.int64)
     else:
         from exogen.latent import cats_to_indices, infer_cats_from_vector
         C = np.stack([cats_to_indices(infer_cats_from_vector(v)) for v in V])
 
     masks_path = os.path.join(a.data, "masks.npy")
-    M = np.load(masks_path).astype(np.float32)[indices] if os.path.exists(masks_path) else observability_mask(V, C)
+    M = (
+        np.asarray(np.load(masks_path, mmap_mode="r")[indices], dtype=np.float32)
+        if os.path.exists(masks_path)
+        else observability_mask(V, C)
+    )
 
     n = len(indices)
     n_val = max(4, int(n * a.val_frac))
-    tr, va = slice(0, n - n_val), slice(n - n_val, n)
+    n_train = n - n_val
+    tr, va = slice(0, n_train), slice(n_train, n)
+    use_stream = a.stream or (n > a.preload_max)
 
     dev = device()
     model = HybridEncoder(arch=a.arch).to(dev)
     n_params = sum(p.numel() for p in model.parameters())
-    print(f"[train_inverse] HybridEncoder({a.arch}): {n_params / 1e6:.2f}M params on {dev} | train={n - n_val}, val={n_val}", flush=True)
+    mode_str = f"streaming ({a.num_workers} workers)" if use_stream else "in-memory"
+    print(f"[train_inverse] HybridEncoder({a.arch}): {n_params / 1e6:.2f}M params on {dev} | "
+          f"train={n_train}, val={n_val} | {mode_str}", flush=True)
 
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=2e-2)
-    steps = a.epochs * ((n - n_val + a.batch - 1) // a.batch)
+    steps_per_epoch = (n_train + a.batch - 1) // a.batch
+    steps = a.epochs * steps_per_epoch
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=max(1, steps), pct_start=0.12)
 
-    Xt = torch.from_numpy(X)
-    Yt = torch.from_numpy(V)
-    Ct = torch.from_numpy(C)
-    Mt = torch.from_numpy(M)
+    if use_stream:
+        train_ds = ExoGenDiskDataset(all_paths[:n_train], V[tr], C[tr], M[tr], a.size)
+        val_ds = ExoGenDiskDataset(all_paths[n_train:], V[va], C[va], M[va], a.size)
+        pin = (dev.type == "cuda")
+        train_loader = DataLoader(
+            train_ds,
+            batch_size=a.batch,
+            shuffle=True,
+            num_workers=a.num_workers,
+            pin_memory=pin,
+            persistent_workers=(a.num_workers > 0),
+        )
+        val_loader = DataLoader(
+            val_ds,
+            batch_size=128,
+            shuffle=False,
+            num_workers=min(2, a.num_workers),
+            pin_memory=pin,
+            persistent_workers=(a.num_workers > 0),
+        )
+        Xt = Yt = Ct = Mt = None
+    else:
+        X = load_images_from_paths(all_paths, a.size)
+        Xt = torch.from_numpy(X)
+        Yt = torch.from_numpy(V)
+        Ct = torch.from_numpy(C)
+        Mt = torch.from_numpy(M)
+        train_loader = val_loader = None
 
     def evaluate(idx_slice):
         model.eval()
         mus, sigmas = [], []
         cat_preds = [[] for _ in range(N_CATS)]
         with torch.no_grad():
-            for i in range(idx_slice.start, idx_slice.stop, 128):
-                xb = Xt[i:min(i + 128, idx_slice.stop)].to(dev).float() / 255.0
-                mu, lv, clogits = model(xb)
-                mus.append(mu.cpu())
-                sigmas.append(torch.exp(0.5 * lv).cpu())
-                for ci, lg in enumerate(clogits):
-                    cat_preds[ci].append(lg.argmax(dim=-1).cpu())
+            if use_stream:
+                for xb_u8, _, _, _ in val_loader:
+                    xb = xb_u8.to(dev, non_blocking=True).float() / 255.0
+                    mu, lv, clogits = model(xb)
+                    mus.append(mu.cpu())
+                    sigmas.append(torch.exp(0.5 * lv).cpu())
+                    for ci, lg in enumerate(clogits):
+                        cat_preds[ci].append(lg.argmax(dim=-1).cpu())
+            else:
+                for i in range(idx_slice.start, idx_slice.stop, 128):
+                    xb = Xt[i:min(i + 128, idx_slice.stop)].to(dev).float() / 255.0
+                    mu, lv, clogits = model(xb)
+                    mus.append(mu.cpu())
+                    sigmas.append(torch.exp(0.5 * lv).cpu())
+                    for ci, lg in enumerate(clogits):
+                        cat_preds[ci].append(lg.argmax(dim=-1).cpu())
         P_mu = torch.cat(mus).numpy()
         P_sd = torch.cat(sigmas).numpy()
         P_cat = np.column_stack([torch.cat(cp).numpy() for cp in cat_preds])
         return P_mu, P_sd, P_cat
 
+    def _iter_train_batches():
+        if use_stream:
+            for xb_u8, yb_c, cb_c, mb_c in train_loader:
+                yield (
+                    xb_u8.to(dev, non_blocking=True).float() / 255.0,
+                    yb_c.to(dev, non_blocking=True),
+                    cb_c.to(dev, non_blocking=True),
+                    mb_c.to(dev, non_blocking=True),
+                )
+        else:
+            perm = torch.randperm(n_train)
+            for k in range(0, len(perm), a.batch):
+                idx = perm[k:k + a.batch]
+                yield (
+                    Xt[idx].to(dev).float() / 255.0,
+                    Yt[idx].to(dev),
+                    Ct[idx].to(dev),
+                    Mt[idx].to(dev),
+                )
+
     log = []
     for ep in range(a.epochs):
         model.train()
-        perm = torch.randperm(n - n_val)
         t0, tot_loss = time.time(), 0.0
-        for k in range(0, len(perm), a.batch):
-            idx = perm[k:k + a.batch]
-            xb = Xt[idx].to(dev).float() / 255.0
-            yb = Yt[idx].to(dev)
-            cb = Ct[idx].to(dev)
-            mb = Mt[idx].to(dev)
-
+        for xb, yb, cb, mb in _iter_train_batches():
             if not a.no_ood_aug:
                 xb, yb, mb = apply_ood_vae_corruptions(xb, yb, mb)
 
@@ -380,18 +487,18 @@ if __name__ == "__main__":
             nn.utils.clip_grad_norm_(model.parameters(), 2.0)
             opt.step()
             sched.step()
-            tot_loss += loss.item() * len(idx)
+            tot_loss += loss.item() * xb.shape[0]
 
         if ep % 5 == 4 or ep == a.epochs - 1:
             P_mu, _, P_cat = evaluate(va)
             r2 = r2_per_dim(P_mu, V[va], M[va])
             live = np.array([d for d in range(N_DIMS) if d not in STILL_IMAGE_INERT_DIMS and M[va, d].sum() > 2.0])
             cat_acc = float((P_cat == C[va]).mean())
-            msg = (f"epoch {ep + 1}: loss {tot_loss / len(perm):.3f} | "
+            msg = (f"epoch {ep + 1}: loss {tot_loss / n_train:.3f} | "
                    f"val masked median R2 {np.median(r2[live]):.3f} mean R2 {r2[live].mean():.3f} | "
                    f"cat acc {cat_acc * 100:.1f}% ({time.time() - t0:.1f}s)")
         else:
-            msg = f"epoch {ep + 1}: loss {tot_loss / len(perm):.3f} ({time.time() - t0:.1f}s)"
+            msg = f"epoch {ep + 1}: loss {tot_loss / n_train:.3f} ({time.time() - t0:.1f}s)"
         print(msg, flush=True)
         log.append(msg)
 

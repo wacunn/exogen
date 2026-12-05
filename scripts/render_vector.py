@@ -14,7 +14,7 @@ ap.add_argument("--vector", required=True, help="JSON genome file, .npy file, or
 ap.add_argument("--cats", default=None, help="Optional JSON dict overriding categorical traits")
 ap.add_argument("--out", required=True)
 ap.add_argument("--views", type=float, nargs="+", default=[0.0])
-ap.add_argument("--quality", default="draft", choices=["preview", "draft", "final"])
+ap.add_argument("--quality", default="draft", choices=["realtime", "preview", "draft", "final"])
 ap.add_argument("--engine", default=None, choices=["EEVEE", "CYCLES"])
 ap.add_argument("--size", type=int, default=None)
 ap.add_argument("--samples", type=int, default=None)

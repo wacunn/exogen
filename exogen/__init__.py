@@ -25,6 +25,8 @@ from .latent import (
 )
 
 __all__ = [
+    "AlienRenderPool",
+    "AlienRenderer",
     "CATEGORIES",
     "CATEGORICAL_TRAITS",
     "CAT_NAMES",
@@ -35,9 +37,11 @@ __all__ = [
     "INDIVIDUAL_DIMS",
     "N_CATS",
     "N_DIMS",
+    "RenderSettings",
     "SPECIES",
     "SPECIES_NAMES",
     "cats_to_indices",
+    "gpu_available",
     "indices_to_cats",
     "normalize_cats",
     "observability_mask",
@@ -47,4 +51,18 @@ __all__ = [
     "sample_individual_genome",
     "sample_population",
     "sample_population_genomes",
+    "settings_for",
 ]
+
+
+def __getattr__(name: str):
+    if name in ("AlienRenderer", "RenderSettings", "settings_for"):
+        from . import render as _render
+        return getattr(_render, name)
+    if name == "AlienRenderPool":
+        from .realtime import AlienRenderPool
+        return AlienRenderPool
+    if name == "gpu_available":
+        from .fast_gpu import gpu_available
+        return gpu_available
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

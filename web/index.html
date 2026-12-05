@@ -111,7 +111,28 @@
             user-select: none;
             -webkit-user-select: none;
         }
+
+        html.exo-embed header,
+        html.exo-embed aside,
+        html.exo-embed .scanline,
+        html.exo-embed .exo-hud {
+            display: none !important;
+        }
+        html.exo-embed main {
+            display: block !important;
+            height: 100vh !important;
+            min-height: 100vh !important;
+        }
+        html.exo-embed #viewportSection {
+            height: 100vh !important;
+            min-height: 100vh !important;
+        }
     </style>
+    <script>
+        if (new URLSearchParams(window.location.search).get('embed') === '1') {
+            document.documentElement.classList.add('exo-embed');
+        }
+    </script>
 </head>
 <body class="bg-obsidian text-slate-200 font-sans antialiased min-h-screen flex flex-col overflow-x-hidden selection:bg-cyanGlow/30 selection:text-cyan-200">
 
@@ -262,12 +283,12 @@
         </aside>
 
         <!-- CENTER COLUMN: Real-Time 3D Procedural Viewport -->
-        <section class="lg:col-span-5 relative sci-grid-bg flex flex-col min-h-[460px] lg:min-h-[calc(100vh-57px)] overflow-hidden">
+        <section id="viewportSection" class="lg:col-span-5 relative sci-grid-bg flex flex-col min-h-[460px] lg:min-h-[calc(100vh-57px)] overflow-hidden">
             <!-- Subtle Scanline Overlay -->
             <div class="scanline absolute inset-0 z-10"></div>
 
             <!-- Top Viewport HUD -->
-            <div class="absolute top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
+            <div class="exo-hud absolute top-3 left-3 right-3 z-20 flex items-center justify-between pointer-events-none">
                 <div class="bg-panel/80 backdrop-blur-md border border-borderSci rounded-lg px-2.5 py-1.5 pointer-events-auto flex items-center gap-2">
                     <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse-slow"></span>
                     <span class="text-[10px] font-mono text-slate-300 uppercase tracking-wider">PBR 3D Manifold Active</span>
@@ -284,7 +305,7 @@
             </div>
 
             <!-- Bottom Camera & Lighting Control Dock -->
-            <div class="absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+            <div class="exo-hud absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
                 <div class="bg-panel/85 backdrop-blur-md border border-borderSci rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 pointer-events-auto shadow-xl">
                     <span class="text-[10px] font-mono text-slate-400 mr-1 hidden sm:inline">VIEW:</span>
                     <button data-cam="front" class="cam-preset-btn px-2 py-1 rounded bg-panelLight hover:bg-cyanGlow/20 border border-borderSci text-[10px] font-mono text-slate-200 cursor-pointer">0&deg; Front</button>
@@ -2794,8 +2815,134 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
                 applyVector(res.vector, 'API-INV');
                 return { ...res, vector: Array.from(res.vector) };
             },
+            renderBatch: (genomesOrCount = 10, opts = {}) => {
+                const S = Math.max(64, Math.min(2048, Number(opts.size) || 512));
+                const format = opts.format || 'image/webp';
+                const quality = opts.quality !== undefined ? Number(opts.quality) : 0.92;
+                const district = opts.district || 'mixed';
+                const seedPrefix = opts.seed !== undefined ? String(opts.seed) : `batch-${Date.now()}`;
+                const defaultYaw = Number(opts.yawDeg || 0);
+                const defaultPitch = opts.pitchDeg !== undefined ? Number(opts.pitchDeg) : 1.0;
+
+                const savedVec = new Float32Array(latentVector);
+                const savedRot = { x: headGroup.rotation.x, y: headGroup.rotation.y, z: headGroup.rotation.z };
+                const savedPosY = headGroup.position.y;
+                const savedCamZ = camera.position.z;
+                const savedAspect = camera.aspect;
+                const savedPR = renderer.getPixelRatio();
+                const savedSize = renderer.getSize(new THREE.Vector2());
+                const savedBg = scene.background;
+
+                const specs = [];
+                if (typeof genomesOrCount === 'number') {
+                    for (let i = 0; i < genomesOrCount; i++) {
+                        const id = `STIM-${String(i + 1).padStart(4, '0')}`;
+                        const v = district === 'cohort'
+                            ? generateSameSpeciesIndividual(opts.baseVector || savedVec, `${seedPrefix}-${i}`)
+                            : generateSeededVector(`${seedPrefix}-${i}`, district);
+                        specs.push({ id, vector: v, yawDeg: defaultYaw, pitchDeg: defaultPitch });
+                    }
+                } else if (Array.isArray(genomesOrCount)) {
+                    genomesOrCount.forEach((item, i) => {
+                        if (Array.isArray(item) || item instanceof Float32Array) {
+                            specs.push({ id: `STIM-${String(i + 1).padStart(4, '0')}`, vector: item, yawDeg: defaultYaw, pitchDeg: defaultPitch });
+                        } else if (item && item.vector) {
+                            specs.push({
+                                id: item.id || `STIM-${String(i + 1).padStart(4, '0')}`,
+                                vector: item.vector,
+                                yawDeg: item.yawDeg !== undefined ? Number(item.yawDeg) : defaultYaw,
+                                pitchDeg: item.pitchDeg !== undefined ? Number(item.pitchDeg) : defaultPitch,
+                            });
+                        }
+                    });
+                }
+
+                scene.background = opts.background === null ? null : new THREE.Color(opts.background || '#05080d');
+                renderer.setPixelRatio(1);
+                renderer.setSize(S, S, false);
+                camera.aspect = 1.0;
+                camera.position.set(0, 0.05, Number(opts.camZ) || 3.45);
+                camera.updateProjectionMatrix();
+                headGroup.position.y = 0;
+
+                const results = [];
+                const tBatch0 = performance.now();
+                try {
+                    for (let i = 0; i < specs.length; i++) {
+                        const sp = specs[i];
+                        const t0 = performance.now();
+                        latentVector.set(sp.vector);
+                        updateHeadGeometry();
+                        regeneratePBRTextures();
+                        headGroup.rotation.set((sp.pitchDeg * Math.PI) / 180, (sp.yawDeg * Math.PI) / 180, 0);
+                        renderer.render(scene, camera);
+                        const dataUrl = renderer.domElement.toDataURL(format, quality);
+                        const ms = Number((performance.now() - t0).toFixed(2));
+                        results.push({
+                            id: sp.id,
+                            vector: Array.from(sp.vector).map(n => Number(Number(n).toFixed(5))),
+                            dataUrl,
+                            ms,
+                        });
+                    }
+                } finally {
+                    scene.background = savedBg;
+                    renderer.setPixelRatio(savedPR);
+                    renderer.setSize(savedSize.x, savedSize.y, false);
+                    camera.aspect = savedAspect;
+                    camera.position.set(0, 0.05, savedCamZ);
+                    camera.updateProjectionMatrix();
+                    latentVector.set(savedVec);
+                    updateHeadGeometry();
+                    regeneratePBRTextures();
+                    headGroup.position.y = savedPosY;
+                    headGroup.rotation.set(savedRot.x, savedRot.y, savedRot.z);
+                    renderer.render(scene, camera);
+                }
+
+                const totalMs = Number((performance.now() - tBatch0).toFixed(2));
+                Object.defineProperty(results, 'totalMs', { value: totalMs, enumerable: false });
+                Object.defineProperty(results, 'meanMs', { value: specs.length ? Number((totalMs / specs.length).toFixed(2)) : 0, enumerable: false });
+                return results;
+            },
+            renderStimulus: (vector, opts = {}) => {
+                const batch = window.ExoGenAPI.renderBatch([vector], opts);
+                return batch[0] || null;
+            },
             exportOBJ: exportWavefrontOBJ
         };
+
+        // Cross-frame postMessage RPC bridge for embedded web experiments (iframe ?embed=1)
+        window.addEventListener('message', (event) => {
+            const d = event.data;
+            if (!d || typeof d !== 'object' || typeof d.type !== 'string' || !d.type.startsWith('exogen:')) return;
+            const reply = (ok, payload) => {
+                if (event.source && typeof event.source.postMessage === 'function') {
+                    event.source.postMessage({ type: 'exogen:response', requestId: d.requestId || null, ok, ...payload }, '*');
+                }
+            };
+            try {
+                if (d.type === 'exogen:setVector') {
+                    window.ExoGenAPI.setVector(d.vector, d.id || 'RPC-VEC');
+                    if (typeof d.yawDeg === 'number') {
+                        autoSpin = false;
+                        targetRot.y = currentRot.y = (d.yawDeg * Math.PI) / 180;
+                    }
+                    reply(true, { vector: window.ExoGenAPI.getVector() });
+                } else if (d.type === 'exogen:randomize') {
+                    const vector = window.ExoGenAPI.randomize(d.seed ?? Date.now(), d.district || 'mixed');
+                    reply(true, { vector });
+                } else if (d.type === 'exogen:generateIndividual') {
+                    const vector = window.ExoGenAPI.generateIndividual(d.baseVector || latentVector, d.seed ?? Date.now());
+                    reply(true, { vector });
+                } else if (d.type === 'exogen:renderBatch') {
+                    const items = window.ExoGenAPI.renderBatch(d.genomes ?? d.count ?? 10, d.opts || {});
+                    reply(true, { items, totalMs: items.totalMs, meanMs: items.meanMs });
+                }
+            } catch (err) {
+                reply(false, { error: err?.message || String(err) });
+            }
+        });
 
         // =========================================================================
         // 10. ANIMATION LOOP & BOOTSTRAP
@@ -2843,12 +2990,29 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
             initThreeScene();
             bindEvents();
 
-            // Load flagship 4-eyed bioluminescent Voss Envoy archetype on startup
-            const initialVec = generateSeededVector(ARCHETYPES[0].seed, ARCHETYPES[0].district);
+            const qParams = new URLSearchParams(window.location.search);
+            const isEmbed = qParams.get('embed') === '1';
+            if (isEmbed) {
+                autoSpin = qParams.get('spin') === '1';
+                updateAutoSpinBtn();
+                onWindowResize();
+            }
+
+            const qSeed = qParams.get('seed');
+            const qDistrict = qParams.get('district') || ARCHETYPES[0].district;
+            const initialVec = qSeed
+                ? generateSeededVector(qSeed, qDistrict)
+                : generateSeededVector(ARCHETYPES[0].seed, ARCHETYPES[0].district);
             slotAVector.set(initialVec);
             slotBVector.set(generateSeededVector(ARCHETYPES[1].seed, ARCHETYPES[1].district));
             updateApiKeyStatusUI();
-            applyVector(initialVec, 'EXO-VOSS-01');
+            applyVector(initialVec, qSeed ? `EXO-${qSeed.slice(0, 8).toUpperCase()}` : 'EXO-VOSS-01');
+
+            if (qParams.has('yaw')) {
+                autoSpin = false;
+                updateAutoSpinBtn();
+                targetRot.y = currentRot.y = (parseFloat(qParams.get('yaw') || '0') * Math.PI) / 180;
+            }
 
             animate();
         };
