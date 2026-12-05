@@ -1,8 +1,8 @@
-"""Physically based rendering of a latent vector with Blender (pip package `bpy`, or inside the Blender app).
+"""Physically based rendering of an EXO-GEN genome (120-D continuous + 10 categorical traits) with Blender.
 
-No generative AI: mesh + procedural textures + subsurface-scattering skin, rendered by
-Eevee (real-time rasterizer, fast) or Cycles (path tracer, slower, most physically accurate).
-Deterministic for a given vector and settings.
+No generative AI: 3D sculpted anatomy + seamless 3D spherical dermal/roughness/bump/emission textures +
+subsurface-scattering skin, corneal-coated eyes, and layered keratin horns, rendered deterministically
+by Eevee (real-time rasterizer) or Cycles (path tracer).
 """
 from __future__ import annotations
 
@@ -15,18 +15,33 @@ import bpy
 import bmesh
 
 from .geometry import build_parts
+from .latent import normalize_cats
 from .textures import skin_textures, eye_texture, hsl
 
 PREFIX = "EXOGEN_"
 
 LIGHT_PRESETS = {
     #            (direction toward the light, rgb, strength, angle_deg) for key, rim, fill
-    "studio": [((2.5, 3.0, 3.8), (0.86, 0.93, 1.0), 3.2, 12), ((-3.2, 1.8, -2.5), (0.22, 0.74, 0.97), 3.0, 8),
-               ((3.2, -1.5, -1.8), (0.96, 0.62, 0.04), 0.8, 20)],
-    "neutral": [((2.0, 2.5, 4.0), (1.0, 0.98, 0.95), 3.4, 18), ((-3.0, 1.5, -2.5), (0.9, 0.95, 1.0), 1.6, 10),
-                ((-3.0, -0.5, 2.0), (0.95, 0.97, 1.0), 0.9, 30)],
-    "cinematic": [((3.5, 2.0, 2.0), (1.0, 0.85, 0.7), 3.6, 6), ((-3.2, 2.2, -2.8), (0.3, 0.75, 1.0), 4.5, 5),
-                  ((0.0, -3.0, 2.0), (0.4, 0.5, 0.7), 0.4, 40)],
+    "studio": [
+        ((2.5, 3.0, 3.8), (0.88, 0.94, 1.0), 3.2, 14),
+        ((-3.2, 1.8, -2.5), (0.24, 0.75, 0.98), 2.8, 9),
+        ((3.2, -1.5, -1.8), (0.96, 0.64, 0.08), 0.75, 24),
+    ],
+    "portrait": [
+        ((2.2, 2.8, 4.2), (1.0, 0.97, 0.94), 3.3, 22),
+        ((-2.8, 1.2, 3.2), (0.90, 0.95, 1.0), 1.15, 38),
+        ((-2.6, 2.2, -2.8), (0.82, 0.90, 1.0), 1.9, 12),
+    ],
+    "neutral": [
+        ((2.0, 2.5, 4.0), (1.0, 0.98, 0.95), 3.4, 18),
+        ((-3.0, 1.5, -2.5), (0.9, 0.95, 1.0), 1.6, 10),
+        ((-3.0, -0.5, 2.0), (0.95, 0.97, 1.0), 0.9, 30),
+    ],
+    "cinematic": [
+        ((3.5, 2.0, 2.0), (1.0, 0.85, 0.7), 3.6, 6),
+        ((-3.2, 2.2, -2.8), (0.3, 0.75, 1.0), 4.2, 5),
+        ((0.0, -3.0, 2.0), (0.4, 0.5, 0.7), 0.45, 40),
+    ],
 }
 
 QUALITY = {
@@ -43,7 +58,7 @@ class RenderSettings:
     samples: int = 64             # Cycles path samples, or Eevee anti-aliasing samples
     texture_size: int = 1024
     engine: str = "CYCLES"        # "CYCLES" or "EEVEE"
-    yaw_deg: float = 0.0          # head rotation; + turns the face toward image-left
+    yaw_deg: float = 0.0          # head rotation around vertical axis
     pitch_deg: float = 1.0
     lighting: str = "studio"
     background: tuple = (0.02, 0.025, 0.03)
@@ -80,7 +95,7 @@ def resolve_device(device: str) -> str:
 
 class AlienRenderer:
     """Owns an EXO-GEN scene. Standalone (default) resets Blender to an empty scene;
-    own_scene=False (the add-on) builds into the current scene without touching anything else."""
+    `own_scene=False` (the add-on) builds into the current scene without touching user objects."""
 
     def __init__(self, settings: RenderSettings | None = None, own_scene: bool = True):
         self.s = settings or RenderSettings()
@@ -100,23 +115,29 @@ class AlienRenderer:
             self.root = bpy.data.objects.new(PREFIX + "root", None)
             self.coll.objects.link(self.root)
         for ob in self.coll.objects:
-            if ob is not self.root:
+            if ob is not self.root and ob.name.startswith(PREFIX):
                 self._objects[ob.name[len(PREFIX):]] = ob
-        self._last_texture_key = None
 
     # ------------------------------------------------------------------ setup
     def apply_settings(self):
         s, sc = self.s, self.scene
         if s.engine.upper() == "EEVEE":
             sc.render.engine = "BLENDER_EEVEE"
-            sc.eevee.taa_render_samples = s.samples
+            if hasattr(sc.eevee, "taa_render_samples"):
+                sc.eevee.taa_render_samples = s.samples
+            if hasattr(sc.eevee, "taa_samples"):
+                sc.eevee.taa_samples = min(64, s.samples)
+            if hasattr(sc.eevee, "use_raytracing"):
+                sc.eevee.use_raytracing = True
         else:
             sc.render.engine = "CYCLES"
             sc.cycles.samples = s.samples
             sc.cycles.use_adaptive_sampling = True
             sc.cycles.seed = s.seed
             sc.cycles.use_denoising = s.denoise
-            sc.cycles.max_bounces = 6
+            sc.cycles.max_bounces = 8
+            if hasattr(sc.cycles, "subsurface_bounces"):
+                sc.cycles.subsurface_bounces = 3
             dev = resolve_device(s.device)
             if dev != "CPU":
                 try:
@@ -126,7 +147,7 @@ class AlienRenderer:
                     for d in prefs.devices:
                         d.use = True
                     sc.cycles.device = "GPU"
-                except Exception as e:  # fall back rather than fail
+                except Exception as e:
                     print(f"[exogen] GPU device {dev} unavailable ({e}); using CPU")
                     sc.cycles.device = "CPU"
             else:
@@ -147,7 +168,7 @@ class AlienRenderer:
         world.use_nodes = True
         bg = world.node_tree.nodes["Background"]
         bg.inputs["Color"].default_value = (*s.background, 1)
-        bg.inputs["Strength"].default_value = 1.0
+        bg.inputs["Strength"].default_value = 1.15
         sc.world = world
 
         cam_ob = bpy.data.objects.get(PREFIX + "camera")
@@ -157,7 +178,7 @@ class AlienRenderer:
             sc.collection.objects.link(cam_ob)
         cam_ob.data.sensor_fit = "VERTICAL"
         cam_ob.data.angle = math.radians(36)
-        cam_ob.location = tuple(_to_blender((0, 0.12, 4.6)))
+        cam_ob.location = tuple(_to_blender((0, 0.08, 4.65)))
         cam_ob.rotation_euler = (math.radians(90), 0, 0)
         sc.camera = cam_ob
         self.set_lighting(s.lighting)
@@ -172,102 +193,123 @@ class AlienRenderer:
             d = _to_blender(direction)
             ob.rotation_euler = _look_rotation(-d / np.linalg.norm(d))
 
-    def _image(self, name, size, non_color=False):
+    def _image(self, name: str, size: int, non_color: bool = False, float_buf: bool = False):
         img = bpy.data.images.get(PREFIX + name)
+        if img is not None and img.is_float != float_buf:
+            bpy.data.images.remove(img)
+            img = None
         if img is None:
-            img = bpy.data.images.new(PREFIX + name, size, size, alpha=False)
-            if non_color:
-                img.colorspace_settings.name = "Non-Color"
+            img = bpy.data.images.new(PREFIX + name, size, size, alpha=False, float_buffer=float_buf)
+        if non_color:
+            img.colorspace_settings.name = "Non-Color"
         self._images[name] = img
         return img
 
-    def _material(self, name):
+    def _material(self, name: str):
         m = bpy.data.materials.get(PREFIX + name)
-        fresh = m is None
-        if fresh:
+        if m is None:
             m = bpy.data.materials.new(PREFIX + name)
             m.use_nodes = True
         self._mats[name] = m
-        return m, fresh
+        return m
 
     def _build_materials(self):
         T = self.s.texture_size
-        # ---- skin
-        m, fresh = self._material("skin")
+
+        # ---- skin (albedo + 32-bit float bump + spatially varying roughness + emission + alien SSS)
+        m = self._material("skin")
         N, L = m.node_tree.nodes, m.node_tree.links
-        if fresh:
-            bsdf = N["Principled BSDF"]
+        if "rough_map" not in N:
+            N.clear()
+            out = N.new("ShaderNodeOutputMaterial")
+            bsdf = N.new("ShaderNodeBsdfPrincipled"); bsdf.name = "Principled BSDF"
+            L.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
             uv = N.new("ShaderNodeTexCoord")
             alb = N.new("ShaderNodeTexImage"); alb.name = "albedo"; alb.image = self._image("albedo", T)
-            bmp = N.new("ShaderNodeTexImage"); bmp.name = "bump_map"; bmp.image = self._image("bump", T, non_color=True)
+            bmp = N.new("ShaderNodeTexImage"); bmp.name = "bump_map"; bmp.image = self._image("bump", T, non_color=True, float_buf=True)
+            rgh = N.new("ShaderNodeTexImage"); rgh.name = "rough_map"; rgh.image = self._image("rough", T, non_color=True, float_buf=True)
             emi = N.new("ShaderNodeTexImage"); emi.name = "emit"; emi.image = self._image("emit", T)
-            for n_ in (alb, bmp, emi):
+            for n_ in (alb, bmp, rgh, emi):
                 n_.interpolation = "Cubic"
                 L.new(uv.outputs["UV"], n_.inputs["Vector"])
+
             bump = N.new("ShaderNodeBump"); bump.name = "bump"
-            bump.inputs["Distance"].default_value = 0.004
+            bump.inputs["Distance"].default_value = 0.0055
             L.new(bmp.outputs["Color"], bump.inputs["Height"])
             L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
             L.new(alb.outputs["Color"], bsdf.inputs["Base Color"])
+            L.new(rgh.outputs["Color"], bsdf.inputs["Roughness"])
             L.new(emi.outputs["Color"], bsdf.inputs["Emission Color"])
-            bsdf.inputs["Subsurface Radius"].default_value = (1.0, 0.4, 0.25)
-            bsdf.inputs["Subsurface Scale"].default_value = 0.02
-            bsdf.inputs["Coat Roughness"].default_value = 0.25
+            bsdf.inputs["Subsurface Radius"].default_value = (0.85, 0.45, 0.30)
+            bsdf.inputs["Subsurface Scale"].default_value = 0.035
+            bsdf.inputs["Coat Roughness"].default_value = 0.18
         else:
-            for nm in ("albedo", "bump", "emit"):
-                self._images[nm] = bpy.data.images[PREFIX + nm]
+            self._image("albedo", T)
+            self._image("bump", T, non_color=True, float_buf=True)
+            self._image("rough", T, non_color=True, float_buf=True)
+            self._image("emit", T)
         self._skin_nodes = dict(bsdf=N["Principled BSDF"], bump=N["bump"])
 
-        # ---- eye
-        m, fresh = self._material("eye")
+        # ---- eye (wet corneal coat + concave-looking iris fibers + episcleral SSS)
+        m = self._material("eye")
         N, L = m.node_tree.nodes, m.node_tree.links
-        if fresh:
-            b = N["Principled BSDF"]
-            tex = N.new("ShaderNodeTexImage"); tex.image = self._image("eye", 512)
+        if "eye_tex" not in N:
+            N.clear()
+            out = N.new("ShaderNodeOutputMaterial")
+            b = N.new("ShaderNodeBsdfPrincipled"); b.name = "Principled BSDF"
+            L.new(b.outputs["BSDF"], out.inputs["Surface"])
+            tex = N.new("ShaderNodeTexImage"); tex.name = "eye_tex"; tex.image = self._image("eye", 512)
+            tex.interpolation = "Cubic"
             L.new(N.new("ShaderNodeTexCoord").outputs["UV"], tex.inputs["Vector"])
             L.new(tex.outputs["Color"], b.inputs["Base Color"])
-            b.inputs["Roughness"].default_value = 0.35
+            b.inputs["Roughness"].default_value = 0.09
             b.inputs["Coat Weight"].default_value = 1.0
-            b.inputs["Coat Roughness"].default_value = 0.02
-            b.inputs["Coat IOR"].default_value = 1.376  # cornea
-            b.inputs["Subsurface Weight"].default_value = 0.1
-            b.inputs["Subsurface Scale"].default_value = 0.01
+            b.inputs["Coat Roughness"].default_value = 0.012
+            b.inputs["Coat IOR"].default_value = 1.376  # physical cornea IOR
+            b.inputs["Subsurface Weight"].default_value = 0.12
+            b.inputs["Subsurface Scale"].default_value = 0.012
         else:
-            self._images["eye"] = bpy.data.images[PREFIX + "eye"]
+            self._image("eye", 512)
 
-        # ---- horn / keratin
-        m, fresh = self._material("horn")
+        # ---- horn / keratin / sclerotized mandible
+        m = self._material("horn")
         N, L = m.node_tree.nodes, m.node_tree.links
-        if fresh:
-            b = N["Principled BSDF"]
+        if "horn_mix" not in N:
+            N.clear()
+            out = N.new("ShaderNodeOutputMaterial")
+            b = N.new("ShaderNodeBsdfPrincipled"); b.name = "Principled BSDF"
+            L.new(b.outputs["BSDF"], out.inputs["Surface"])
             coord = N.new("ShaderNodeTexCoord")
             wave = N.new("ShaderNodeTexWave")
             wave.wave_type = "BANDS"; wave.bands_direction = "Y"
-            wave.inputs["Scale"].default_value = 9.0
-            wave.inputs["Distortion"].default_value = 4.0
+            wave.inputs["Scale"].default_value = 10.5
+            wave.inputs["Distortion"].default_value = 4.2
             wave.inputs["Detail"].default_value = 6.0
             L.new(coord.outputs["UV"], wave.inputs["Vector"])
             mix = N.new("ShaderNodeMix"); mix.data_type = "RGBA"; mix.name = "horn_mix"
             L.new(wave.outputs["Fac"], mix.inputs["Factor"])
             L.new(mix.outputs["Result"], b.inputs["Base Color"])
-            bump = N.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.35
+            bump = N.new("ShaderNodeBump"); bump.inputs["Strength"].default_value = 0.38
             bump.inputs["Distance"].default_value = 0.01
             L.new(wave.outputs["Fac"], bump.inputs["Height"])
             L.new(bump.outputs["Normal"], b.inputs["Normal"])
-            b.inputs["Roughness"].default_value = 0.42
-            b.inputs["Coat Weight"].default_value = 0.35
+            b.inputs["Roughness"].default_value = 0.38
+            b.inputs["Coat Weight"].default_value = 0.38
+            b.inputs["Coat Roughness"].default_value = 0.16
             b.inputs["Subsurface Weight"].default_value = 0.08
+            b.inputs["Subsurface Scale"].default_value = 0.015
         self._horn_mix = N["horn_mix"]
 
-    # ------------------------------------------------------------------ per vector
-    def _set_pixels(self, name, arr):
+    # ------------------------------------------------------------------ per genome
+    def _set_pixels(self, name: str, arr: np.ndarray):
         img = self._images[name]
         if arr.ndim == 2:
             arr = np.repeat(arr[..., None], 3, -1)
         h, w, _ = arr.shape
         if (img.size[0], img.size[1]) != (w, h):
             img.scale(w, h)
-        rgba = np.concatenate([arr[::-1], np.ones((h, w, 1))], -1).astype(np.float32)  # Blender rows are bottom-up
+        rgba = np.concatenate([arr[::-1], np.ones((h, w, 1), dtype=np.float32)], -1).astype(np.float32)
         img.pixels.foreach_set(rgba.ravel())
         img.update()
 
@@ -296,17 +338,17 @@ class AlienRenderer:
         ob.hide_select = True
         return ob
 
-    def _remove(self, name):
+    def _remove(self, name: str):
         ob = self._objects.pop(name)
         me = ob.data
         bpy.data.objects.remove(ob, do_unlink=True)
         if me is not None and me.users == 0:
             bpy.data.meshes.remove(me)
 
-    def update_geometry(self, v):
-        parts = build_parts(np.asarray(v, float))
+    def update_geometry(self, v, cats: dict[str, str] | None = None):
+        parts = build_parts(np.asarray(v, float), cats=cats)
         names = {p.name for p in parts}
-        for name in [n for n in self._objects if n not in names]:
+        for name in [n for n in list(self._objects) if n not in names]:
             self._remove(name)
         for p in parts:
             ob = self._objects.get(p.name)
@@ -318,39 +360,52 @@ class AlienRenderer:
                     self._remove(p.name)
                 self._objects[p.name] = self._new_object(p)
 
-    def update_textures(self, v):
+    def update_textures(self, v, cats: dict[str, str] | None = None):
         v = np.asarray(v, float)
-        albedo, bump, emit, prm = skin_textures(v, self.s.texture_size)
+        cats = normalize_cats(cats, v)
+        albedo, bump, rough, emit, prm = skin_textures(v, self.s.texture_size, cats=cats)
         self._set_pixels("albedo", albedo)
         self._set_pixels("bump", bump)
+        self._set_pixels("rough", rough)
         self._set_pixels("emit", emit)
-        self._set_pixels("eye", eye_texture(v, 512))
+        self._set_pixels("eye", eye_texture(v, 512, cats=cats))
+
         b = self._skin_nodes["bsdf"]
-        b.inputs["Roughness"].default_value = prm["roughness"]
         b.inputs["Metallic"].default_value = prm["metallic"]
         b.inputs["Coat Weight"].default_value = prm["coat"]
+        b.inputs["Coat Roughness"].default_value = prm["coat_roughness"]
         b.inputs["Sheen Weight"].default_value = prm["sheen"]
         b.inputs["Sheen Tint"].default_value = (*hsl(prm["sheen_hue"], 85, 62), 1)
         b.inputs["Subsurface Weight"].default_value = prm["subsurface"]
+        b.inputs["Subsurface Scale"].default_value = prm["sss_scale"]
+        b.inputs["Subsurface Radius"].default_value = tuple(prm["sss_radius"])
         b.inputs["Emission Strength"].default_value = prm["emission_strength"]
         self._skin_nodes["bump"].inputs["Strength"].default_value = min(1.0, prm["bump_strength"])
+
         hc = np.array(prm["horn_color"])
         self._horn_mix.inputs["A"].default_value = (*hc, 1)
-        self._horn_mix.inputs["B"].default_value = (*np.clip(hc * 1.8 + 0.04, 0, 1), 1)
+        self._horn_mix.inputs["B"].default_value = (*np.clip(hc * 1.85 + 0.04, 0, 1), 1)
 
     def set_pose(self, yaw_deg=None, pitch_deg=None):
         yaw = self.s.yaw_deg if yaw_deg is None else yaw_deg
         pitch = self.s.pitch_deg if pitch_deg is None else pitch_deg
         self.root.rotation_euler = (math.radians(pitch), 0, math.radians(yaw))
 
-    def update(self, v, geometry=True, textures=True):
+    def update(self, v, cats: dict[str, str] | None = None, geometry: bool = True, textures: bool = True):
         if geometry:
-            self.update_geometry(v)
+            self.update_geometry(v, cats=cats)
         if textures:
-            self.update_textures(v)
+            self.update_textures(v, cats=cats)
 
-    def render(self, v, out_path: str | None = None, yaw_deg: float | None = None, pitch_deg: float | None = None):
-        self.update(v)
+    def render(
+        self,
+        v,
+        out_path: str | None = None,
+        yaw_deg: float | None = None,
+        pitch_deg: float | None = None,
+        cats: dict[str, str] | None = None,
+    ):
+        self.update(v, cats=cats)
         self.set_pose(yaw_deg, pitch_deg)
         if out_path:
             self.scene.render.filepath = str(out_path)
@@ -360,5 +415,5 @@ class AlienRenderer:
         return None
 
 
-def render_vector(v, out_path, **kw):
-    return AlienRenderer(RenderSettings(**kw)).render(v, out_path)
+def render_vector(v, out_path, cats: dict[str, str] | None = None, **kw):
+    return AlienRenderer(RenderSettings(**kw)).render(v, out_path, cats=cats)

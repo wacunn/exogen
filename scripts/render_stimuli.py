@@ -1,31 +1,40 @@
-"""Render a stimulus set: high-quality images plus a CSV of every vector, for experiments.
+"""Render a stimulus set: high-quality images plus CSV/NPY of every hybrid genome (10 categorical + 120 continuous).
 
-  # 40 individuals of one species, front and 3/4 views, Metal GPU on a Mac
+  # 40 individuals of one species (sharing categorical bauplan, varying individuating anatomy)
   python scripts/render_stimuli.py --out stimuli/spire --species spire --n 40 --views 0 30 --quality final
 
-  # a population across all species
-  python scripts/render_stimuli.py --out stimuli/mixed --n 60
+  # diverse population across all 11 species priors
+  python scripts/render_stimuli.py --out stimuli/mixed --n 60 --sheet
 
-  # individuals of the same species as an existing vector (e.g. one you liked)
-  python scripts/render_stimuli.py --out stimuli/family --base liked.npy --n 24
-Every image is reproducible from its row in vectors.csv (same settings -> same pixels).
+  # individuals of the same species/bauplan as an existing genome (.json or .npy)
+  python scripts/render_stimuli.py --out stimuli/family --base liked.json --n 24
 """
 import argparse, csv, json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import numpy as np
 from PIL import Image
-from exogen.latent import sample, sample_individual, sample_population, DIM_NAMES
+from exogen.latent import (
+    CAT_NAMES,
+    DIM_NAMES,
+    cats_to_indices,
+    indices_to_cats,
+    infer_cats_from_vector,
+    normalize_cats,
+    sample_genome,
+    sample_individual_genome,
+    sample_population_genomes,
+)
 from exogen.render import AlienRenderer, settings_for
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True)
 ap.add_argument("--n", type=int, default=24)
-ap.add_argument("--species", default=None, help="one species for all; default = mixed population")
-ap.add_argument("--base", default=None, help=".npy vector: render new individuals of its species")
+ap.add_argument("--species", default=None, help="one species for all; default = mixed population across all priors")
+ap.add_argument("--base", default=None, help=".json or .npy genome: render new individuals of its species bauplan")
+ap.add_argument("--uncorrelated-frac", type=float, default=0.0, help="fraction of prior-free hybrid draws")
 ap.add_argument("--seed", default="stimuli")
 ap.add_argument("--views", type=float, nargs="+", default=[0.0])
-ap.add_argument("--quality", default="draft", choices=["preview", "draft", "final"],
-                help="preview: Eevee 384px (sub-second on a GPU); draft: Cycles 384px/24 samples; final: Cycles 768px/128 samples")
+ap.add_argument("--quality", default="draft", choices=["preview", "draft", "final"])
 ap.add_argument("--engine", default=None, choices=["EEVEE", "CYCLES"])
 ap.add_argument("--size", type=int, default=None)
 ap.add_argument("--samples", type=int, default=None)
@@ -38,34 +47,59 @@ a = ap.parse_args()
 
 os.makedirs(a.out, exist_ok=True)
 if a.base:
-    base = np.load(a.base)
-    vecs = np.stack([sample_individual(base, f"{a.seed}-{i}") for i in range(a.n)]); labels = ["individual"] * a.n
+    if a.base.endswith(".json"):
+        raw = json.load(open(a.base))
+        base_v = np.array(raw["vector"] if isinstance(raw, dict) else raw, dtype=np.float32)
+        base_cats = normalize_cats(raw.get("cats") if isinstance(raw, dict) else None, base_v)
+    else:
+        base_v = np.load(a.base).astype(np.float32)
+        base_cats = infer_cats_from_vector(base_v)
+    genomes = [sample_individual_genome(base_v, base_cats, f"{a.seed}-{i}") for i in range(a.n)]
+    vecs = np.stack([g[0] for g in genomes])
+    cat_idx = np.stack([cats_to_indices(g[1]) for g in genomes])
+    labels = ["individual"] * a.n
 elif a.species:
-    vecs = np.stack([sample(f"{a.seed}-{i}", a.species) for i in range(a.n)]); labels = [a.species] * a.n
+    genomes = [sample_genome(f"{a.seed}-{i}", a.species) for i in range(a.n)]
+    vecs = np.stack([g[0] for g in genomes])
+    cat_idx = np.stack([cats_to_indices(g[1]) for g in genomes])
+    labels = [a.species] * a.n
 else:
-    vecs, labels = sample_population(a.n, a.seed)
+    vecs, cat_idx, labels = sample_population_genomes(a.n, a.seed, uncorrelated_frac=a.uncorrelated_frac)
 
-r = AlienRenderer(settings_for(a.quality, engine=a.engine, size=a.size, samples=a.samples, texture_size=a.texture_size, lighting=a.lighting,
-                                 background=tuple(a.background), device=a.device))
+r = AlienRenderer(settings_for(
+    a.quality,
+    engine=a.engine,
+    size=a.size,
+    samples=a.samples,
+    texture_size=a.texture_size,
+    lighting=a.lighting,
+    background=tuple(a.background),
+    device=a.device,
+))
+
 paths = []
 with open(os.path.join(a.out, "vectors.csv"), "w", newline="") as f:
     w = csv.writer(f)
-    w.writerow(["stimulus_id", "species", "yaw_deg", "file", *DIM_NAMES])
+    w.writerow(["stimulus_id", "species", "yaw_deg", "file", *CAT_NAMES, *DIM_NAMES])
     for i, v in enumerate(vecs):
+        cats_d = indices_to_cats(cat_idx[i])
+        cat_vals = [cats_d[cid] for cid in CAT_NAMES]
         for yaw in a.views:
             fn = f"alien_{i:04d}_yaw{int(yaw):+d}.png"
-            r.render(v, os.path.join(a.out, fn), yaw_deg=yaw)
+            r.render(v, os.path.join(a.out, fn), yaw_deg=yaw, cats=cats_d)
             paths.append(fn)
-            w.writerow([f"alien_{i:04d}", labels[i], yaw, fn, *[f"{x:.4f}" for x in v]])
+            w.writerow([f"alien_{i:04d}", labels[i], yaw, fn, *cat_vals, *[f"{x:.4f}" for x in v]])
+
 np.save(os.path.join(a.out, "vectors.npy"), vecs)
-json.dump(vars(a), open(os.path.join(a.out, "settings.json"), "w"), indent=1)
+np.save(os.path.join(a.out, "cats.npy"), cat_idx)
+json.dump(vars(a), open(os.path.join(a.out, "settings.json"), "w"), indent=2)
 
 if a.sheet:
-    t = 192
+    t = 224
     cols = min(8, len(paths))
     rows = (len(paths) + cols - 1) // cols
     sheet = Image.new("RGB", (cols * t, rows * t))
     for k, fn in enumerate(paths):
-        sheet.paste(Image.open(os.path.join(a.out, fn)).convert("RGB").resize((t, t)), ((k % cols) * t, (k // cols) * t))
-    sheet.save(os.path.join(a.out, "contact_sheet.jpg"), quality=90)
+        sheet.paste(Image.open(os.path.join(a.out, fn)).convert("RGB").resize((t, t), Image.LANCZOS), ((k % cols) * t, (k // cols) * t))
+    sheet.save(os.path.join(a.out, "contact_sheet.jpg"), quality=92)
 print(f"wrote {len(paths)} images to {a.out}")

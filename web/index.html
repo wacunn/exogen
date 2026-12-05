@@ -1106,46 +1106,6 @@ ExoGenAPI.exportOBJ();</code></pre>
                     }
                 }
 
-                // --- Lower Face, Jawline, Chin & Sculpted Neck Bust ---
-                if (ny < 0.0) {
-                    const lowF = Math.min(1, -ny);
-                    const jawTaper = 1.0 - lowF * (0.32 - jawW * 0.18 - robustness * 0.06);
-                    x *= jawTaper;
-
-                    if (ny < -0.62) {
-                        const neckT = Math.min(1, (-ny - 0.62) / 0.38);
-                        const neckRadius = 0.34 + neckThick * 0.08 + robustness * 0.03;
-                        const flare = Math.pow(neckT, 2.2) * 0.38;
-                        const targetX = nx * (neckRadius + flare);
-                        const targetZ = nz * (neckRadius * 0.95 + flare * 0.65) - 0.12 * neckT;
-                        const blend = Math.min(1, neckT * 1.45);
-                        x = x * (1 - blend) + targetX * blend;
-                        z = z * (1 - blend) + targetZ * blend;
-                        y = -0.64 - neckT * 0.58;
-                        const tendon = Math.exp(-Math.pow((absX - 0.28) / 0.14, 2)) * frontMask * Math.sin(neckT * Math.PI);
-                        z += tendon * 0.045;
-                    } else {
-                        // Cheek hollowing / fullness
-                        const hollow = gaussian2D(absX, ny, 0.42, -0.26, 0.17, 0.17) * frontMask;
-                        x -= Math.sign(nx) * hollow * (0.02 + buccalHol * 0.085);
-                        z -= hollow * (0.02 + buccalHol * 0.075);
-
-                        // Chin projection, width, height & cleft/mandible split
-                        const chinSpan = 0.18 + chinW * 0.08;
-                        const chinMask = gaussian2D(absX, ny, 0.0, -0.55 - chinH * 0.04, chinSpan, 0.12) * frontMask;
-                        z += chinMask * (0.09 + chinProj * 0.14 + robustness * 0.04);
-                        y -= chinMask * (0.04 + chinH * 0.08 + chinProj * 0.04);
-                        if (mandSplit > 0.05) {
-                            const cleft = gaussian2D(absX, ny, 0.0, -0.55, 0.045, 0.13) * frontMask;
-                            z -= cleft * mandSplit * 0.12;
-                        }
-                        // Jaw angle (gonial flare)
-                        const jawCorner = gaussian2D(absX, ny, 0.52, -0.40, 0.16, 0.13);
-                        x += Math.sign(nx) * jawCorner * (jawAngle * 0.095 + robustness * 0.03);
-                        z += jawCorner * jawAngle * 0.035;
-                    }
-                }
-
                 // --- Cheekbones (Prominence & Height) ---
                 const cheekY = -0.04 + cheekHeight * 0.08;
                 const cheekMask = gaussian2D(absX, ny, 0.46, cheekY, 0.20, 0.14) * (0.4 + 0.6 * frontMask);
@@ -1978,6 +1938,20 @@ ExoGenAPI.exportOBJ();</code></pre>
         }
 
         async function fetchWithBackoff(url, payload, maxRetries = 4) {
+            let delay = 800;
+            for (let attempt = 0; attempt < maxRetries; attempt++) {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (res.ok) return await res.json();
+                if (attempt === maxRetries - 1) throw new Error(`HTTP ${res.status}`);
+                await new Promise(r => setTimeout(r, delay));
+                delay *= 2;
+            }
+        }
+
         // Offscreen 48x48 buffer for fast real-time render-loss evaluation during inversion
         const OPT_SIZE = 48;
         const optCanvas = document.createElement('canvas');
@@ -2470,21 +2444,6 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
             a.click();
             URL.revokeObjectURL(url);
             showToast(`Exported complete 3D mesh (with eyes, ears, horns, UVs & normals): ${a.download}`);
-        }
-            if (idx) {
-                for (let i = 0; i < idx.count; i += 3) {
-                    obj += `f ${idx.getX(i) + 1} ${idx.getX(i + 1) + 1} ${idx.getX(i + 2) + 1}\n`;
-                }
-            }
-
-            const blob = new Blob([obj], { type: 'text/plain' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${currentCitizenId.toLowerCase()}-120d.obj`;
-            a.click();
-            URL.revokeObjectURL(url);
-            showToast(`Exported 3D mesh: ${a.download}`);
         }
 
         // =========================================================================

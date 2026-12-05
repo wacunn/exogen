@@ -1,14 +1,14 @@
 schema_version = "1.0.0"
 
 id = "exogen"
-version = "0.2.0"
+version = "0.3.0"
 name = "EXO-GEN Alien Face Studio"
-tagline = "120 sliders for parametric alien faces with live preview"
+tagline = "10 categorical bauplans + 120 continuous sliders for parametric alien faces"
 maintainer = "Wil"
 type = "add-on"
 blender_version_min = "4.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Save rendered images and their parameter vectors"
-clipboard = "Copy and paste 120-D parameter vectors"
+files = "Save rendered images and their genome JSON files"
+clipboard = "Copy and paste EXO-GEN genomes (categorical + 120-D continuous)"

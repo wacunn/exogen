@@ -1,274 +1,638 @@
-"""Vector -> procedural skin textures (albedo, bump, emission) and eye texture, as float arrays.
+"""Hybrid (120-D continuous + 10 categorical) -> seamless 3D procedural skin & eye textures.
 
-UV layout follows the head's UV sphere: u = 0.25 is the face centre line, v = 1 the crown.
-Image row 0 is the top (v = 1).
+All dermal micro-structures (mottling, pores, Langer sulci, Voronoi scales, chitin plates,
+freckles, nodules, branching veins, and photophores) are synthesized from cached 3D fields
+evaluated directly on the unit sphere (nx, ny, nz):
+  1. Zero UV seams across u = 0 <-> 1 and zero polar stretching.
+  2. Smooth & continuous in the 120-D vector `v` (no hash-scrambling when dragging sliders).
+  3. Anatomically synchronized with `cats` (0/1/2/3/4/6 eyes, mouthless/lipped/mandible/orifice,
+     noseless/slits/bridged/snout, dermis/scales/carapace/mucosal, and 5 biolum patterns).
+
+UV convention matches `geometry.py`: u = 0.5 is the front face centerline (+z),
+u = 0 / 1 is the posterior skull (-z), and image row 0 is v_uv = 1 (crown, +y).
 """
 from __future__ import annotations
 
 import colorsys
-import hashlib
+from functools import lru_cache
 import numpy as np
 
-from .latent import latent_to_hue
+from .geometry import eye_specs
+from .latent import latent_to_hue, normalize_cats
 
 
 def hsl(h, s, l):
     """h in degrees, s and l in 0..100 (CSS style) -> rgb 0..1."""
-    r, g, b = colorsys.hls_to_rgb((h % 360) / 360.0, np.clip(l, 0, 100) / 100.0, np.clip(s, 0, 100) / 100.0)
-    return np.array([r, g, b])
+    r, g, b = colorsys.hls_to_rgb((float(h) % 360.0) / 360.0, np.clip(l, 0, 100) / 100.0, np.clip(s, 0, 100) / 100.0)
+    return np.array([r, g, b], dtype=np.float32)
 
 
-def _rng(v, salt):
-    h = hashlib.sha256(np.round(np.asarray(v, float), 4).tobytes() + salt.encode()).digest()
-    return np.random.default_rng(int.from_bytes(h[:8], "little"))
+def _smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0 + 1e-12), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
-class Painter:
-    def __init__(self, size, base=None, channels=3):
-        self.S = size
-        self.img = np.zeros((size, size, channels)) if base is None else base
-
-    def blob(self, cx, cy, r, color, alpha, r0=2.0, ellipse=1.0):
-        S = self.S
-        x0, x1 = int(max(0, cx - r)), int(min(S, cx + r + 1))
-        y0, y1 = int(max(0, cy - r * ellipse)), int(min(S, cy + r * ellipse + 1))
-        if x0 >= x1 or y0 >= y1:
-            return
-        yy, xx = np.mgrid[y0:y1, x0:x1]
-        d = np.hypot(xx - cx, (yy - cy) / ellipse)
-        a = alpha * np.clip((r - d) / max(r - r0, 1e-6), 0, 1)[..., None]
-        reg = self.img[y0:y1, x0:x1]
-        self.img[y0:y1, x0:x1] = reg * (1 - a) + np.asarray(color) * a
-
-    def strokes(self, polylines, color, alpha, width):
-        """Anti-aliased polylines (distance-to-segment coverage), composited with alpha. Pure numpy."""
-        a = stroke_coverage(self.S, polylines, width)[..., None] * alpha
-        self.img = self.img * (1 - a) + np.asarray(color) * a
+def _hash3(ix: np.ndarray, iy: np.ndarray, iz: np.ndarray, seed: int = 0) -> np.ndarray:
+    """Fast vectorized 3D integer lattice hash -> float32 in [0, 1)."""
+    h = (ix * np.int64(73856093)) ^ (iy * np.int64(19349663)) ^ (iz * np.int64(83492791)) ^ np.int64(seed * 2654435761)
+    h = ((h >> 16) ^ h) * np.int64(0x45D9F3B)
+    h = ((h >> 16) ^ h) & np.int64(0xFFFFFF)
+    return h.astype(np.float32) / np.float32(0x1000000)
 
 
-def stroke_coverage(S, polylines, width):
-    cov = np.zeros((S, S))
-    r = max(0.5, width / 2)
-    for pl in polylines:
-        P = np.asarray(pl, float)
-        for a, b in zip(P[:-1], P[1:]):
-            x0, x1 = int(max(0, min(a[0], b[0]) - r - 1)), int(min(S, max(a[0], b[0]) + r + 2))
-            y0, y1 = int(max(0, min(a[1], b[1]) - r - 1)), int(min(S, max(a[1], b[1]) + r + 2))
-            if x0 >= x1 or y0 >= y1:
-                continue
-            yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
-            ab = b - a
-            t = np.clip(((xx - a[0]) * ab[0] + (yy - a[1]) * ab[1]) / (ab @ ab + 1e-12), 0, 1)
-            d = np.hypot(xx - a[0] - t * ab[0], yy - a[1] - t * ab[1])
-            np.maximum(cov[y0:y1, x0:x1], np.clip(r + 0.5 - d, 0, 1), out=cov[y0:y1, x0:x1])
-    return cov
+def _vnoise3(px: np.ndarray, py: np.ndarray, pz: np.ndarray, seed: int = 0) -> np.ndarray:
+    """Smooth 3D trilinear value noise in [0, 1] evaluated on arrays of arbitrary shape."""
+    ix = np.floor(px).astype(np.int64)
+    iy = np.floor(py).astype(np.int64)
+    iz = np.floor(pz).astype(np.int64)
+    fx = (px - ix).astype(np.float32)
+    fy = (py - iy).astype(np.float32)
+    fz = (pz - iz).astype(np.float32)
+    ux = fx * fx * (3.0 - 2.0 * fx)
+    uy = fy * fy * (3.0 - 2.0 * fy)
+    uz = fz * fz * (3.0 - 2.0 * fz)
+
+    c000 = _hash3(ix, iy, iz, seed)
+    c100 = _hash3(ix + 1, iy, iz, seed)
+    c010 = _hash3(ix, iy + 1, iz, seed)
+    c110 = _hash3(ix + 1, iy + 1, iz, seed)
+    c001 = _hash3(ix, iy, iz + 1, seed)
+    c101 = _hash3(ix + 1, iy, iz + 1, seed)
+    c011 = _hash3(ix, iy + 1, iz + 1, seed)
+    c111 = _hash3(ix + 1, iy + 1, iz + 1, seed)
+
+    c00 = c000 + ux * (c100 - c000)
+    c10 = c010 + ux * (c110 - c010)
+    c01 = c001 + ux * (c101 - c001)
+    c11 = c011 + ux * (c111 - c011)
+    c0 = c00 + uy * (c10 - c00)
+    c1 = c01 + uy * (c11 - c01)
+    return c0 + uz * (c1 - c0)
 
 
-def blur(img, sigma):
-    """Approximate Gaussian blur: three box-blur passes per axis via cumulative sums."""
-    w = max(1, int(round(np.sqrt(12 * sigma * sigma / 3 + 1))))
-    out = img.astype(float)
-    for axis in (0, 1):
+def _worley3(px: np.ndarray, py: np.ndarray, pz: np.ndarray, seed: int = 1):
+    """Fast 8-neighbor 3D Worley/Voronoi cellular field -> (f1, border=f2-f1, cell_rank in [0,1])."""
+    bx = np.floor(px - 0.5).astype(np.int64)
+    by = np.floor(py - 0.5).astype(np.int64)
+    bz = np.floor(pz - 0.5).astype(np.int64)
+
+    d1 = np.full(px.shape, 1e9, dtype=np.float32)
+    d2 = np.full(px.shape, 1e9, dtype=np.float32)
+    rank = np.zeros(px.shape, dtype=np.float32)
+
+    for dx in (0, 1):
+        cx = bx + dx
+        for dy in (0, 1):
+            cy = by + dy
+            for dz in (0, 1):
+                cz = bz + dz
+                jx = cx + 0.18 + 0.64 * _hash3(cx, cy, cz, seed)
+                jy = cy + 0.18 + 0.64 * _hash3(cx, cy, cz, seed + 17)
+                jz = cz + 0.18 + 0.64 * _hash3(cx, cy, cz, seed + 31)
+                dist2 = (px - jx) ** 2 + (py - jy) ** 2 + (pz - jz) ** 2
+                closer = dist2 < d1
+                second = (~closer) & (dist2 < d2)
+                d2 = np.where(closer, d1, np.where(second, dist2, d2))
+                d1 = np.where(closer, dist2, d1)
+                r_cell = _hash3(cx, cy, cz, seed + 53)
+                rank = np.where(closer, r_cell, rank)
+
+    f1 = np.sqrt(np.maximum(d1, 0.0))
+    f2 = np.sqrt(np.maximum(d2, 0.0))
+    return f1, f2 - f1, rank
+
+
+def blur_wrap_u(img: np.ndarray, sigma: float) -> np.ndarray:
+    """Fast 3-pass box blur wrapping horizontally (axis 1, seamless u) and clamping vertically (axis 0)."""
+    w = max(1, int(round(np.sqrt(12.0 * sigma * sigma / 3.0 + 1.0))))
+    if w <= 1:
+        return img.astype(np.float32)
+    out = img.astype(np.float32)
+    pad_lo, pad_hi = w // 2 + 1, w - w // 2
+    for axis, mode in ((0, "edge"), (1, "wrap")):
         for _ in range(3):
             pad = [(0, 0)] * out.ndim
-            pad[axis] = (w // 2 + 1, w - w // 2)
-            c = np.cumsum(np.pad(out, pad, mode="edge"), axis=axis)
+            pad[axis] = (pad_lo, pad_hi)
+            c = np.cumsum(np.pad(out, pad, mode=mode), axis=axis)
             hi = np.take(c, np.arange(w, w + out.shape[axis]), axis=axis)
             lo = np.take(c, np.arange(0, out.shape[axis]), axis=axis)
-            out = (hi - lo) / w
+            out = (hi - lo) / np.float32(w)
     return out
 
 
-def _qcurve(p0, p1, p2, n=24):
-    t = np.linspace(0, 1, n)[:, None]
-    return [tuple(p) for p in ((1 - t) ** 2 * np.array(p0) + 2 * (1 - t) * t * np.array(p1) + t ** 2 * np.array(p2))]
+@lru_cache(maxsize=4)
+def _spherical_basis(size: int) -> dict[str, np.ndarray]:
+    """Precompute seamless 3D spherical basis textures once per resolution (~120 ms at 1024x1024)."""
+    u = (np.arange(size, dtype=np.float32) + 0.5) / size
+    v_uv = 1.0 - (np.arange(size, dtype=np.float32) + 0.5) / size
+    PH = (2.0 * np.pi * u)[None, :]
+    TH = (np.pi * (1.0 - v_uv))[:, None]
+
+    nx = (-np.sin(PH) * np.sin(TH)).astype(np.float32)
+    ny = np.broadcast_to(np.cos(TH).astype(np.float32), (size, size)).copy()
+    nz = (-np.cos(PH) * np.sin(TH)).astype(np.float32)
+
+    # Multi-octave 3D fBM for organic pigment clouding & mottling
+    n1 = _vnoise3(nx * 2.4, ny * 2.4, nz * 2.4, seed=11)
+    n2 = _vnoise3(nx * 5.1 + 3.7, ny * 5.1 - 1.9, nz * 5.1 + 2.3, seed=22)
+    n3 = _vnoise3(nx * 10.7 - 2.1, ny * 10.7 + 4.4, nz * 10.7 - 3.3, seed=33)
+    n4 = _vnoise3(nx * 22.3 + 1.4, ny * 22.3 - 2.8, nz * 22.3 + 5.1, seed=44)
+    fbm_macro = (0.52 * n1 + 0.28 * n2 + 0.14 * n3 + 0.06 * n4).astype(np.float32)
+
+    # Domain-warped biological camouflage / chromatophore field
+    wx = nx * 4.2 + (n1 - 0.5) * 1.4
+    wy = ny * 4.2 + (n2 - 0.5) * 1.4
+    wz = nz * 4.2 + (n3 - 0.5) * 1.4
+    camo_field = (0.62 * _vnoise3(wx, wy, wz, seed=55) + 0.38 * _vnoise3(wx * 2.1, wy * 2.1, wz * 2.1, seed=66)).astype(np.float32)
+
+    # Branching 3D ridged-multifractal vascular capillary/vein tree
+    vx = nx * 5.8 + (n2 - 0.5) * 0.85
+    vy = ny * 5.8 + (n3 - 0.5) * 0.85
+    vz = nz * 5.8 + (n1 - 0.5) * 0.85
+    r1 = 1.0 - np.abs(2.0 * _vnoise3(vx, vy, vz, seed=77) - 1.0)
+    r2 = 1.0 - np.abs(2.0 * _vnoise3(vx * 2.15 + 1.7, vy * 2.15 - 1.3, vz * 2.15 + 0.9, seed=88) - 1.0)
+    vein_tree = np.clip(0.68 * (r1 ** 7) + 0.42 * (r1 ** 3) * (r2 ** 6), 0.0, 1.0).astype(np.float32)
+
+    # 3D Worley polygonal scales (finer around midface eyes/mouth, broader on vault/jaw like real reptiles)
+    # Use two octave grids so `Dermal Scale Density` blends smoothly from coarse shields to fine scales
+    sf_coarse_f1, sf_coarse_edge, sf_coarse_rank = _worley3(nx * 18.0, ny * 18.0, nz * 18.0, seed=101)
+    sf_fine_f1, sf_fine_edge, sf_fine_rank = _worley3(nx * 34.0, ny * 34.0, nz * 34.0, seed=131)
+
+    # Chitinous armor plate Voronoi cells (macro exoskeletal plates)
+    ch_f1, ch_edge, ch_rank = _worley3(nx * 6.5, ny * 7.5, nz * 6.5, seed=151)
+
+    # Continuous freckle & dermal nodule 3D spot lattices (rank-thresholded for smooth slider behavior)
+    fr_f1, _, fr_rank = _worley3(nx * 29.0, ny * 29.0, nz * 29.0, seed=181)
+    nd_f1, _, nd_rank = _worley3(nx * 16.5, ny * 16.5, nz * 16.5, seed=211)
+
+    # Fine skin micro-relief: pores + crisscross Langer skin sulci
+    pore_f1, sulci_edge, pore_rank = _worley3(nx * 68.0, ny * 68.0, nz * 68.0, seed=241)
+    micro_grain = _vnoise3(nx * 95.0, ny * 95.0, nz * 95.0, seed=271)
+
+    return dict(
+        nx=nx, ny=ny, nz=nz,
+        fbm_macro=fbm_macro,
+        camo_field=camo_field,
+        vein_tree=vein_tree,
+        sf_coarse_f1=sf_coarse_f1, sf_coarse_edge=sf_coarse_edge, sf_coarse_rank=sf_coarse_rank,
+        sf_fine_f1=sf_fine_f1, sf_fine_edge=sf_fine_edge, sf_fine_rank=sf_fine_rank,
+        ch_edge=ch_edge, ch_rank=ch_rank,
+        fr_f1=fr_f1, fr_rank=fr_rank,
+        nd_f1=nd_f1, nd_rank=nd_rank,
+        pore_f1=pore_f1, sulci_edge=sulci_edge, pore_rank=pore_rank,
+        micro_grain=micro_grain,
+    )
 
 
-def skin_textures(v, size=1024):
-    v = np.asarray(v, float)
-    S = size
-    k = S / 512.0  # all pixel constants below were authored at 512
-    fu = S * 0.25  # face centre line in texture space
+def skin_textures(v: np.ndarray, size: int = 1024, cats: dict[str, str] | None = None):
+    """Return `(albedo (S,S,3), bump (S,S), roughness (S,S), emission (S,S,3), material_params)`."""
+    v = np.asarray(v, dtype=np.float64)
+    cats = normalize_cats(cats, v)
+    B = _spherical_basis(size)
+    nx, ny, nz = B["nx"], B["ny"], B["nz"]
+    absx = np.abs(nx)
+    front = np.maximum(0.0, nz)
 
-    undertone = v[101] * 18
-    base_hue = (latent_to_hue(v[90]) + undertone) % 360
-    base_sat = np.clip(36 + v[91] * 32, 8, 84)
-    base_lum = np.clip(36 + v[92] * 22 - v[104] * 14, 14, 72)
-    mottle_hue = (base_hue + v[93] * 95) % 360
-    mottle_c = (v[94] + 1) / 2
-    spot_d = (v[95] + 1) / 2
+    integ = cats["integument"]
+    ntype = cats["nose_type"]
+    mtype = cats["mouth_type"]
+    bpat = cats["biolum_pattern"]
+
+    # ---- Chromatics & Pigmentation parameters
+    undertone = v[101] * 18.0
+    base_hue = (latent_to_hue(v[90]) + undertone) % 360.0
+    base_sat = float(np.clip(36.0 + v[91] * 32.0, 6.0, 86.0))
+    base_lum = float(np.clip(38.0 + v[92] * 22.0 - v[104] * 15.0, 12.0, 76.0))
+    mottle_hue = (base_hue + v[93] * 85.0) % 360.0
+    mottle_c = (v[94] + 1.0) * 0.5
+    spot_d = (v[95] + 1.0) * 0.5
     dv = v[96]
-    orb_shadow = (v[97] + 1) / 2
-    lip_pig = (v[98] + 1) / 2
-    chitin_dark = (v[100] + 1) / 2
-    stripes = (v[102] + 1) / 2
-    camo = (v[103] + 1) / 2
-    scale_d = (v[75] + 1) / 2
-    veins = (v[78] + 1) / 2
-    pores = (v[79] + 1) / 2
-    nodules = (v[80] + 1) / 2
-    scars = (v[81] + 1) / 2
-    wrinkles = (v[83] + 1) / 2
-    sss_warm = (v[87] + 1) / 2
+    orb_shadow = (v[97] + 1.0) * 0.5
+    lip_pig = (v[98] + 1.0) * 0.5
+    chitin_dark = (v[100] + 1.0) * 0.5
+    stripes = (v[102] + 1.0) * 0.5
+    camo = (v[103] + 1.0) * 0.5
 
-    rng = _rng(v, "skin")
+    scale_d = max(0.55 if integ == "scales" else 0.0, (v[75] + 1.0) * 0.5)
+    chitin_amt = max(0.60 if integ == "carapace" else 0.0, (v[76] + 1.0) * 0.5)
+    veins = (v[78] + 1.0) * 0.5
+    pores = (v[79] + 1.0) * 0.5
+    nodules = (v[80] + 1.0) * 0.5
+    scars = (v[81] + 1.0) * 0.5
+    wrinkles = (v[83] + 1.0) * 0.5
+    wet = max(0.68 if integ == "mucosal" else 0.0, (v[84] + 1.0) * 0.5)
+    sss_warm = (v[87] + 1.0) * 0.5
 
-    # ---- albedo
-    t = np.linspace(0, 1, S)[:, None, None]
-    c_top = hsl(base_hue, base_sat, max(8, base_lum - dv * 14 - chitin_dark * 8))
+    # ---- 1. Base Albedo: Dorsal-Ventral & Countershading Gradient in 3D (ny, nz)
+    c_dorsal = hsl(base_hue, base_sat, max(7.0, base_lum - dv * 15.0 - chitin_dark * 9.0))
     c_mid = hsl(base_hue, base_sat, base_lum)
-    c_bot = hsl(base_hue + 12, max(8, base_sat - 8), min(78, base_lum + dv * 12))
-    grad = np.where(t < 0.55, c_top + (c_mid - c_top) * (t / 0.55), c_mid + (c_bot - c_mid) * ((t - 0.55) / 0.45))
-    A = Painter(S, np.broadcast_to(grad, (S, S, 3)).copy())
+    c_ventral = hsl((base_hue + 14.0) % 360.0, max(6.0, base_sat - 10.0), min(82.0, base_lum + dv * 14.0 + 4.0))
 
-    if sss_warm > 0.15:
-        A.blob(fu, S * 0.52, S * 0.22, hsl(base_hue * 0.25 + 12, 78, 48), sss_warm * 0.24, r0=8 * k)
-    for _ in range(int(45 + mottle_c * 110)):
-        A.blob(rng.random() * S, rng.random() * S, (14 + rng.random() * 54) * k,
-               hsl(mottle_hue, base_sat + 10, max(8, base_lum - 12 + rng.random() * 24)), 0.06 + mottle_c * 0.14, r0=2 * k)
-    if camo > 0.25:
-        for b in range(int((camo - 0.2) * 45)):
-            A.blob(rng.random() * S, rng.random() * S, (18 + rng.random() * 38) * k,
-                   hsl(mottle_hue + (35 if b % 2 else -25), base_sat, max(8, base_lum + (-14 if b % 2 else 10))),
-                   (camo - 0.2) * 0.28, r0=(14 + rng.random() * 20) * k, ellipse=0.55)
-    if stripes > 0.35:
-        n = int(8 + stripes * 18)
-        lines = []
-        for s_ in range(n):
-            sy = s_ / n * S
-            tt = np.linspace(0, 1, 60)
-            xs = tt * S
-            ys = sy + 3 * tt * (1 - tt) * (18 * k) * (1 - 2 * tt)  # cubic bezier with controls at +/-18px
-            lines.append(list(zip(xs, ys)))
-        A.strokes(lines, hsl(mottle_hue, base_sat, max(6, base_lum - 18)), (stripes - 0.3) * 0.25, 4 * k)
-    for _ in range(int(spot_d * 180)):
-        A.blob(rng.random() * S, rng.random() * S, (1.5 + rng.random() * 3.5) * k,
-               hsl(mottle_hue, base_sat + 12, max(5, base_lum - 20)), 0.15 + rng.random() * 0.25, r0=0.5)
-    for dx in (-34, 34):
-        A.blob(fu + dx * k, S * 0.46, 34 * k, np.array([4, 8, 14]) / 255, 0.25 + orb_shadow * 0.45, r0=4 * k)
-    if lip_pig > 0.1:
-        A.blob(fu, S * 0.62, 32 * k, hsl(base_hue + 335, min(90, base_sat + 24), max(10, base_lum - 14)),
-               lip_pig * 0.68, r0=4 * k, ellipse=11 / 32)
+    # Dorsal = crown/back, Ventral = under-jaw/throat/central face countershading
+    vent_f = np.clip((0.35 - ny) * 0.65 + front * 0.25, 0.0, 1.0)[..., None]
+    dors_f = np.clip((ny - 0.05) * 0.75 + np.maximum(0.0, -nz) * 0.30, 0.0, 1.0)[..., None]
+    albedo = c_mid[None, None, :] * (1.0 - 0.55 * dors_f) + c_dorsal[None, None, :] * (0.55 * dors_f)
+    albedo = albedo * (1.0 - 0.48 * vent_f) + c_ventral[None, None, :] * (0.48 * vent_f)
 
-    # ---- bump (0.5 = neutral)
-    Bp = Painter(S, np.full((S, S, 1), 0.5))
-    n_p = int((600 + pores * 1600) * k * k)
-    px, py = (rng.random(n_p) * S).astype(int), (rng.random(n_p) * S).astype(int)
-    shade = np.where(rng.random(n_p) > 0.5, 165, 92) / 255.0
-    pw = max(1, int(2 * k))
-    for dx in range(pw):
-        for dy in range(pw):
-            yy, xx = np.clip(py + dy, 0, S - 1), np.clip(px + dx, 0, S - 1)
-            Bp.img[yy, xx, 0] = Bp.img[yy, xx, 0] * 0.65 + shade * 0.35
-    if nodules > 0.2:
-        for _ in range(int((nodules - 0.15) * 90)):
-            Bp.blob(rng.random() * S, rng.random() * S, (2 + rng.random() * 4.5) * k, [0.96], 0.85, r0=0.5)
-    scar_lines = []
-    if scars > 0.25:
-        for _ in range(int(1 + (scars - 0.2) * 5)):
-            sx, sy = fu + (rng.random() - 0.5) * 110 * k, S * 0.34 + rng.random() * S * 0.32
-            ang, L = (rng.random() - 0.5) * 1.4, (18 + rng.random() * 34) * k
-            scar_lines.append([(sx, sy), (sx + np.cos(ang) * L, sy + np.sin(ang) * L)])
-        Bp.strokes(scar_lines, [0.1], (scars - 0.2) * 0.8, 2.6 * k)
-        A.strokes(scar_lines, hsl(base_hue, max(5, base_sat - 15), min(82, base_lum + 16)), (scars - 0.2) * 0.45, 2 * k)
-    if wrinkles > 0.25:
-        nl = int(3 + wrinkles * 7)
-        wl = [_qcurve((fu - 52 * k, S * 0.28 + w * 70 * k / nl), (fu, S * 0.28 + w * 70 * k / nl - 4 * k),
-                      (fu + 52 * k, S * 0.28 + w * 70 * k / nl)) for w in range(nl)]
-        Bp.strokes(wl, [0.22], (wrinkles - 0.2) * 0.55, 1.2 * k)
-    if scale_d > 0.22:
-        step = max(9, round(24 - scale_d * 13)) * k
-        yy, xx = np.mgrid[0:S, 0:S].astype(float)
-        row = np.floor(yy / step)
-        cx = (np.round((xx - (row % 2) * step * 0.5) / step)) * step + (row % 2) * step * 0.5
-        cy = (np.round(yy / step)) * step
-        d = np.hypot(xx - cx, yy - cy) / (step * 0.5)
-        dome = np.clip(1 - d ** 2, 0, 1)  # each scale is a small dome, edges are grooves
-        Bp.img[..., 0] = Bp.img[..., 0] * (1 - scale_d * 0.6) + (0.3 + 0.5 * dome) * scale_d * 0.6
-    if veins > 0.15:
-        vl = []
-        for _ in range(int(10 + veins * 26)):
-            x_, y_ = rng.random() * S, rng.random() * S
-            pl = [(x_, y_)]
-            for _s in range(6):
-                x_ += (rng.random() - 0.5) * 42 * k
-                y_ += (rng.random() - 0.35) * 38 * k
-                pl.append((x_, y_))
-            vl.append(pl)
-        A.strokes(vl, hsl(base_hue + 150 + v[99] * 60, 45, 22), veins * 0.28, 1.2 * k)
-        Bp.strokes(vl, [0.88], veins * 0.4, 1.6 * k)
+    # Subdermal blood/ichor warmth across thin vascularized zones (cheeks, nose, ears, eyelids)
+    if sss_warm > 0.08 and integ != "carapace":
+        ichor_col = hsl((base_hue * 0.30 + 8.0) % 360.0, min(88.0, base_sat + 28.0), min(62.0, base_lum + 8.0))
+        cheek_flush = np.exp(-(((absx - 0.32) / 0.22) ** 2 + ((ny + 0.06) / 0.18) ** 2)) * front
+        nose_flush = np.exp(-((absx / 0.12) ** 2 + ((ny + 0.14) / 0.12) ** 2)) * front * (0.0 if ntype == "none" else 1.0)
+        ear_flush = np.exp(-(((absx - 0.92) / 0.18) ** 2 + ((ny - 0.04) / 0.22) ** 2))
+        flush = np.clip(cheek_flush * 0.75 + nose_flush * 0.85 + ear_flush * 0.65, 0.0, 1.0)[..., None] * (sss_warm * 0.32)
+        albedo = albedo * (1.0 - flush) + ichor_col[None, None, :] * flush
 
-    # ---- emission
-    E = Painter(S)
-    biolum = max(0.0, (v[105] + 0.15) / 1.15)
-    if biolum > 0.08:
-        glow = hsl(latent_to_hue(v[106]), 95, 62)
-        glyphs, cheek, neck = (v[107] + 1) / 2, (v[108] + 1) / 2, (v[109] + 1) / 2
-        gl = []
-        if glyphs > 0.15:
-            for i in range(int(2 + glyphs * 6)):
-                dx, yt, yb = (10 + i * 11) * k, S * 0.22 + i * 7 * k, S * 0.39 - i * 3 * k
-                for side in (-1, 1):
-                    gl.append(_qcurve((fu + side * dx, yt), (fu + side * (dx + 14 * k), (yt + yb) / 2), (fu + side * dx * 0.65, yb)))
-        if neck > 0.2:
-            for dx in (-24, -12, 12, 24):
-                gl.append([(fu + dx * k, S * 0.72), (fu + dx * 1.35 * k, S * 0.94)])
-        if gl:
-            E.strokes(gl, glow, 1.0, 2.2 * k)
-        if cheek > 0.15:
-            for i in range(int(3 + cheek * 9)):
-                for side in (-1, 1):
-                    E.blob(fu + side * (22 + i * 6.5) * k, S * 0.54 + np.sin(i * 0.6) * 14 * k, 2.6 * k, glow, 1.0, r0=1.2 * k)
-        halo = blur(np.clip(E.img, 0, 1), 6 * k)
-        E.img = np.clip(E.img + halo * 0.8, 0, 1)
+    # Continuous 3D multi-octave dermal mottling (zero discontinuous jumps)
+    fbm = B["fbm_macro"]
+    c_mottle_hi = hsl(mottle_hue, min(90.0, base_sat + 12.0), min(82.0, base_lum + 13.0))
+    c_mottle_lo = hsl((mottle_hue - 18.0) % 360.0, min(90.0, base_sat + 8.0), max(6.0, base_lum - 14.0))
+    m_hi = _smoothstep(0.50, 0.80, fbm)[..., None] * (0.08 + mottle_c * 0.34)
+    m_lo = _smoothstep(0.50, 0.20, fbm)[..., None] * (0.08 + mottle_c * 0.34)
+    albedo = albedo * (1.0 - m_hi) + c_mottle_hi[None, None, :] * m_hi
+    albedo = albedo * (1.0 - m_lo) + c_mottle_lo[None, None, :] * m_lo
+
+    # Biological Camouflage / Chromatophore blotches (smoothly controlled by v[103])
+    if camo > 0.18 or integ == "mucosal":
+        c_eff = max(0.28 if integ == "mucosal" else 0.0, camo)
+        cf = B["camo_field"]
+        blotch1 = _smoothstep(0.56, 0.68, cf)[..., None] * ((c_eff - 0.12) * 0.48)
+        blotch2 = _smoothstep(0.42, 0.30, cf)[..., None] * ((c_eff - 0.12) * 0.42)
+        col_b1 = hsl((mottle_hue + 32.0) % 360.0, min(88.0, base_sat + 14.0), max(6.0, base_lum - 16.0))
+        col_b2 = hsl((mottle_hue - 26.0) % 360.0, max(8.0, base_sat - 6.0), min(84.0, base_lum + 12.0))
+        if integ == "mucosal":
+            # Cephalopod ring-chromatophores around blotch perimeters
+            ring_c = np.exp(-(((cf - 0.60) / 0.028) ** 2))[..., None] * (c_eff * 0.42)
+            albedo = albedo * (1.0 - ring_c) + col_b1[None, None, :] * ring_c
+        albedo = albedo * (1.0 - blotch1) + col_b1[None, None, :] * blotch1
+        albedo = albedo * (1.0 - blotch2) + col_b2[None, None, :] * blotch2
+
+    # Contoured 3D Tiger/Zebra Bio-Striping (smoothly warped around anatomy)
+    if stripes > 0.25:
+        freq_s = 10.0 + stripes * 22.0
+        phase = ny * freq_s + np.abs(nx) * 3.8 + (fbm - 0.5) * 3.6 - nz * 2.2
+        band = (_smoothstep(0.55, 0.92, np.sin(phase)))[..., None] * ((stripes - 0.22) * 0.45)
+        col_st = hsl(mottle_hue, min(88.0, base_sat + 10.0), max(5.0, base_lum - 20.0))
+        albedo = albedo * (1.0 - band) + col_st[None, None, :] * band
+
+    # Rank-gated 3D Freckles / Dermal Spots (fade in smoothly without jumping)
+    if spot_d > 0.06:
+        active_sp = _smoothstep(B["fr_rank"] - 0.06, B["fr_rank"] + 0.06, spot_d * 0.88)
+        spot_shape = _smoothstep(0.36, 0.10, B["fr_f1"]) * active_sp
+        col_sp = hsl((mottle_hue - 12.0) % 360.0, min(90.0, base_sat + 16.0), max(5.0, base_lum - 22.0))
+        a_sp = (spot_shape * (0.28 + spot_d * 0.42))[..., None]
+        albedo = albedo * (1.0 - a_sp) + col_sp[None, None, :] * a_sp
+
+    # ---- 2. Bump (0.5 neutral) & Roughness Map Initialization
+    bump = np.full((size, size), 0.5, dtype=np.float32)
+    base_rough = float(np.clip(0.56 - wet * 0.38 + pores * 0.12, 0.09, 0.82))
+    rough = np.full((size, size), base_rough, dtype=np.float32)
+
+    # Dermal Micro-Relief by Integument Class
+    if integ == "dermis":
+        # Fine Langer skin sulci + micro-pores + grain
+        sulci = _smoothstep(0.09, 0.0, B["sulci_edge"])
+        pore_pit = _smoothstep(0.24, 0.04, B["pore_f1"]) * _smoothstep(0.35, 0.75, B["pore_rank"])
+        p_strength = 0.05 + pores * 0.14
+        bump -= sulci * (p_strength * 0.45) + pore_pit * p_strength
+        bump += (B["micro_grain"] - 0.5) * 0.035
+        rough += sulci * 0.06 + pore_pit * 0.08 - (B["fbm_macro"] - 0.5) * 0.05
+
+    elif integ == "scales" or v[75] > 0.35:
+        # Blend fine midface scales and larger cranial/jaw shields
+        midface_f = np.exp(-((absx / 0.36) ** 2 + ((ny - 0.0) / 0.38) ** 2)) * front
+        w_fine = np.clip(0.35 + 0.45 * scale_d + 0.35 * midface_f, 0.0, 1.0)
+        s_edge = B["sf_fine_edge"] * w_fine + B["sf_coarse_edge"] * (1.0 - w_fine)
+        s_f1 = B["sf_fine_f1"] * w_fine + B["sf_coarse_f1"] * (1.0 - w_fine)
+
+        groove = _smoothstep(0.11, 0.01, s_edge)
+        dome = np.clip(1.0 - (s_f1 * 1.45) ** 2, 0.0, 1.0)
+        sc_amt = max(0.55 if integ == "scales" else 0.0, max(0.0, (v[75] - 0.30) / 0.70))
+        bump = bump + (dome * 0.26 - groove * 0.30) * sc_amt
+        # Darken inter-scale hinge crevices & make scale crowns glossier than crevices
+        crevice_ao = (groove * sc_amt * 0.42)[..., None]
+        albedo *= 1.0 - crevice_ao
+        rough = np.clip(rough - dome * 0.14 * sc_amt + groove * 0.22 * sc_amt, 0.08, 0.90)
+
+    if integ == "carapace" or v[76] > 0.45:
+        c_eff = max(0.60 if integ == "carapace" else 0.0, max(0.0, (v[76] - 0.40) / 0.60))
+        suture = _smoothstep(0.068, 0.008, B["ch_edge"])
+        plate_var = (B["ch_rank"] - 0.5) * 0.08
+        bump = bump - suture * (0.34 * c_eff) + plate_var * c_eff + (B["micro_grain"] - 0.5) * 0.02
+        suture_col = hsl(base_hue, max(5.0, base_sat - 14.0), max(4.0, base_lum * 0.35 - chitin_dark * 10.0))
+        s_a = (suture * c_eff * 0.62)[..., None]
+        albedo = albedo * (1.0 - s_a) + suture_col[None, None, :] * s_a
+        rough = np.clip(rough * (1.0 - 0.35 * c_eff) + suture * 0.28 * c_eff, 0.08, 0.88)
+
+    if integ == "mucosal":
+        # Glistening wet mucus sheen with smooth organic undulations
+        bump += (B["camo_field"] - 0.5) * 0.05
+        rough = np.clip(0.11 + (1.0 - wet) * 0.16 + (B["fbm_macro"] - 0.5) * 0.04, 0.06, 0.34)
+
+    # Dermal Nodules (rank-gated 3D bumps)
+    if nodules > 0.12:
+        act_nd = _smoothstep(B["nd_rank"] - 0.07, B["nd_rank"] + 0.07, (nodules - 0.08) * 0.75)
+        nod_dome = _smoothstep(0.34, 0.05, B["nd_f1"]) * act_nd
+        bump += nod_dome * (0.28 * nodules)
+        col_nd = hsl(base_hue, max(6.0, base_sat - 10.0), min(85.0, base_lum + 10.0))
+        albedo = albedo * (1.0 - (nod_dome * 0.25)[..., None]) + col_nd[None, None, :] * (nod_dome * 0.25)[..., None]
+
+    # Branching Subdermal Vascular Veining (3D ridged multifractal)
+    if veins > 0.12 and integ != "carapace":
+        thin_skin = np.clip(0.45 + 0.55 * np.exp(-(((absx - 0.42) / 0.32) ** 2)) + 0.35 * np.maximum(0.0, -ny - 0.35), 0.0, 1.2)
+        v_mask = B["vein_tree"] * thin_skin * veins
+        vein_col = hsl((base_hue + 145.0 + v[99] * 65.0) % 360.0, 52.0, max(10.0, base_lum * 0.52))
+        va = np.clip(v_mask * 0.58, 0.0, 0.65)[..., None]
+        albedo = albedo * (1.0 - va) + vein_col[None, None, :] * va
+        bump += v_mask * 0.14
+
+    # Fixed-trajectory Scar / Callus Relief (smoothly controlled by v[81])
+    if scars > 0.22:
+        sc_eff = (scars - 0.20) / 0.80
+        # Asymmetric diagonal scar across brow/cheek + secondary jaw scar
+        d_s1 = np.abs((nx - 0.18) * 0.82 + (ny - 0.08) * 0.57 + (B["fbm_macro"] - 0.5) * 0.03)
+        l_s1 = _smoothstep(0.22, 0.08, np.hypot(nx - 0.18, ny - 0.08)) * front
+        s1 = _smoothstep(0.014, 0.002, d_s1) * l_s1 * sc_eff
+        scar_col = hsl(base_hue, max(5.0, base_sat - 18.0), min(84.0, base_lum + 16.0))
+        albedo = albedo * (1.0 - (s1 * 0.52)[..., None]) + scar_col[None, None, :] * (s1 * 0.52)[..., None]
+        bump -= s1 * 0.26
+        rough += s1 * 0.14
+
+    # Forehead & Periorbital Wrinkles
+    if wrinkles > 0.18:
+        w_eff = (wrinkles - 0.15) / 0.85
+        fh_zone = np.exp(-((absx / 0.28) ** 2 + ((ny - 0.34) / 0.11) ** 2)) * front
+        w_wave = _smoothstep(0.65, 0.98, np.sin(ny * (52.0 + wrinkles * 28.0) + (fbm - 0.5) * 2.2))
+        bump -= fh_zone * w_wave * w_eff * 0.16
+        albedo *= 1.0 - (fh_zone * w_wave * w_eff * 0.12)[..., None]
+
+    # ---- 3. Synchronized Anatomical Cavity & Feature Pigmentation (Eyes, Nostrils, Lips)
+    # Periorbital shadowing & wet eyelid margin matched to exact `eye_specs(v, cats)`
+    specs = eye_specs(v, cats)
+    if specs:
+        for sp in specs:
+            enx, eny = sp["nx"], sp["ny"]
+            rx = 0.145 * sp["scale"]
+            ry = 0.108 * sp["scale"]
+            d_eye = np.hypot((nx - enx) / rx, (ny - eny) / ry)
+            peri = np.exp(-0.5 * (d_eye ** 2)) * front
+            sh_col = hsl((base_hue + 210.0) % 360.0, min(60.0, base_sat + 10.0), max(4.0, base_lum * 0.22))
+            a_peri = (peri * (0.20 + orb_shadow * 0.42))[..., None]
+            albedo = albedo * (1.0 - a_peri) + sh_col[None, None, :] * a_peri
+            # Wet glossy tear-line rim along eyelid margin
+            lid_rim = np.exp(-(((d_eye - 0.58) / 0.14) ** 2)) * front
+            rough = np.where(lid_rim > 0.05, rough * (1.0 - 0.55 * lid_rim) + 0.08 * (0.55 * lid_rim), rough)
+    else:
+        # Blind / eyeless subtle fused-socket shading
+        eye_x = 0.27 + v[16] * 0.085
+        peri = np.exp(-0.5 * (((absx - eye_x) / 0.15) ** 2 + ((ny - 0.115) / 0.09) ** 2)) * front
+        albedo *= 1.0 - (peri * orb_shadow * 0.18)[..., None]
+
+    # Nostril / olfactory cavity darkening (prevents glowing pink/green nostrils under SSS)
+    tip_y = -0.145 - v[36] * 0.065
+    if ntype in ("bridged", "snout"):
+        wing_x = 0.082 + v[41] * 0.042 + v[31] * 0.022 + (0.022 if ntype == "snout" else 0.0)
+        naris_x = wing_x * 0.72
+        naris_y = tip_y - 0.030 + v[38] * 0.018
+        naris_m = np.exp(-0.5 * (((absx - naris_x) / (0.026 + (v[31] + 1.0) * 0.011)) ** 2 + ((ny - naris_y) / 0.020) ** 2)) * front
+        albedo *= 1.0 - (naris_m * 0.78)[..., None]
+        # Subtle dewy nose tip specular highlight
+        tip_dew = np.exp(-0.5 * ((absx / 0.08) ** 2 + ((ny - tip_y) / 0.06) ** 2)) * front
+        rough *= 1.0 - tip_dew * 0.24
+    elif ntype == "slits":
+        slit_x = 0.058 + v[41] * 0.025 + v[31] * 0.018
+        slit_cy = -0.09 - v[36] * 0.05
+        dx_s, dy_s = absx - slit_x, ny - slit_cy
+        u_al = dx_s * 0.55 + dy_s * 0.83
+        u_pe = -dx_s * 0.83 + dy_s * 0.55
+        sl_m = np.exp(-0.5 * ((u_al / 0.048) ** 2 + (u_pe / (0.012 + (v[31] + 1.0) * 0.006)) ** 2)) * front
+        albedo *= 1.0 - (sl_m * 0.80)[..., None]
+
+    # Oral pigmentation & vermilion micro-creases synchronized with `mouth_type`
+    mouth_span = 0.165 + v[49] * 0.085
+    mouth_cy = -0.355 + ((absx / max(0.08, mouth_span)) ** 2) * v[50] * 0.065
+    if mtype == "lipped":
+        lip_h = 0.038 + (v[48] + v[55] + 2.0) * 0.008
+        lip_m = np.exp(-0.5 * (((ny - (mouth_cy - 0.003)) / lip_h) ** 2)) * _smoothstep(mouth_span * 1.08, mouth_span * 0.65, absx) * front
+        if lip_pig > 0.05:
+            lip_col = hsl((base_hue + 336.0) % 360.0, min(88.0, base_sat + 22.0), max(8.0, base_lum - 13.0))
+            la = (lip_m * lip_pig * 0.72)[..., None]
+            albedo = albedo * (1.0 - la) + lip_col[None, None, :] * la
+        # Fine vertical vermilion lip lines + moist lip gloss + dark oral parting seam
+        lip_lines = np.sin(nx * 210.0 + (fbm - 0.5) * 4.0) * 0.045 * lip_m
+        bump += lip_lines
+        rough = np.where(lip_m > 0.05, rough * (1.0 - 0.42 * lip_m) + 0.14 * (0.42 * lip_m), rough)
+        seam_m = np.exp(-0.5 * (((ny - mouth_cy) / 0.009) ** 2)) * _smoothstep(mouth_span * 1.04, mouth_span * 0.80, absx) * front
+        albedo *= 1.0 - (seam_m * 0.82)[..., None]
+    elif mtype == "slit":
+        seam_m = np.exp(-0.5 * (((ny - mouth_cy) / 0.009) ** 2)) * _smoothstep(mouth_span * 1.10, mouth_span * 0.72, absx) * front
+        albedo *= 1.0 - (seam_m * 0.78)[..., None]
+    elif mtype in ("mandible", "orifice"):
+        cav_m = np.exp(-0.5 * ((absx / 0.075) ** 2 + ((ny + 0.365) / 0.068) ** 2)) * front
+        albedo *= 1.0 - (cav_m * 0.84)[..., None]
+
+    # ---- 4. Organic Bioluminescence Patterns (5 categorical modes)
+    emit = np.zeros((size, size, 3), dtype=np.float32)
+    biolum = max(0.0, (v[105] + 0.15) / 1.15) if bpat != "none" else 0.0
+    if biolum > 0.05:
+        glow_hue = latent_to_hue(v[106])
+        glow_core = hsl(glow_hue, 96.0, 72.0)
+        glow_edge = hsl((glow_hue + 18.0) % 360.0, 92.0, 52.0)
+        glyphs_d, cheek_d, neck_d = (v[107] + 1.0) * 0.5, (v[108] + 1.0) * 0.5, (v[109] + 1.0) * 0.5
+        bio_mask = np.zeros((size, size), dtype=np.float32)
+
+        if bpat == "glyphs":
+            # Tapered symmetrical dermal arcs on forehead/crown + subtle cheek/throat channels
+            n_arcs = 2.0 + glyphs_d * 4.5
+            r_fh = np.hypot(absx * 1.35, (ny - 0.34) * 1.15)
+            arc_wave = np.cos(r_fh * (18.0 + n_arcs * 4.5) - ny * 4.0)
+            fh_env = _smoothstep(0.42, 0.12, r_fh) * _smoothstep(0.025, 0.08, absx) * _smoothstep(0.14, 0.24, ny) * front
+            bio_mask += _smoothstep(0.84, 0.985, arc_wave) * fh_env
+            if neck_d > 0.15:
+                nk_env = _smoothstep(-0.50, -0.68, ny) * _smoothstep(-0.96, -0.78, ny) * _smoothstep(0.32, 0.06, absx) * front
+                nk_lines = _smoothstep(0.86, 0.99, np.cos(absx * 58.0))
+                bio_mask += nk_lines * nk_env * neck_d
+
+        elif bpat == "photophores":
+            # Clustered deep-sea photophore organs sweeping along brow, zygomatic arch, and jaw
+            zygo_band = np.exp(-(((ny - (-0.06 + absx * 0.22)) / 0.055) ** 2)) * _smoothstep(0.12, 0.24, absx) * _smoothstep(0.68, 0.48, absx) * front
+            brow_band = np.exp(-(((ny - (0.28 + absx * 0.10)) / 0.045) ** 2)) * _smoothstep(0.08, 0.18, absx) * _smoothstep(0.55, 0.38, absx) * front
+            jaw_band = np.exp(-(((ny - (-0.42 + absx * 0.28)) / 0.045) ** 2)) * _smoothstep(0.10, 0.22, absx) * front
+            band_env = np.clip(zygo_band * (0.5 + 0.6 * cheek_d) + brow_band * (0.4 + 0.6 * glyphs_d) + jaw_band * neck_d, 0.0, 1.0)
+            spots = _smoothstep(0.28, 0.06, B["fr_f1"]) * _smoothstep(0.25, 0.75, B["fr_rank"])
+            bio_mask += spots * band_env * 1.35
+
+        elif bpat == "veins":
+            # Glowing subdermal circulatory vessels
+            v_glow = B["vein_tree"] * (0.45 + 0.55 * front) * (0.5 + 0.5 * max(glyphs_d, neck_d))
+            bio_mask += _smoothstep(0.12, 0.55, v_glow)
+
+        elif bpat == "rings":
+            # Glowing ocellar / psionic sensory rings around crown, temples, and orbits
+            crown_r = np.hypot(absx, ny - 0.38)
+            r_crown = np.exp(-(((crown_r - (0.14 + glyphs_d * 0.08)) / 0.012) ** 2)) * front
+            temp_d = np.hypot(absx - 0.58, ny - 0.08)
+            r_temp = np.exp(-(((temp_d - (0.10 + cheek_d * 0.05)) / 0.011) ** 2))
+            bio_mask += np.clip(r_crown + r_temp * 0.85, 0.0, 1.0)
+            for sp in specs:
+                de = np.hypot((nx - sp["nx"]) / (0.135 * sp["scale"]), (ny - sp["ny"]) / (0.102 * sp["scale"]))
+                bio_mask += np.exp(-(((de - 1.08) / 0.08) ** 2)) * front * 0.85
+
+        bio_mask = np.clip(bio_mask, 0.0, 1.0)
+        halo = blur_wrap_u(bio_mask, sigma=max(2.0, size / 110.0))
+        emit = (bio_mask[..., None] * glow_core[None, None, :]
+                + np.clip(halo * 1.35, 0.0, 1.0)[..., None] * glow_edge[None, None, :] * 0.65)
+        # Subtle recessed/convex photophore relief + subsurface glow bleed into albedo
+        bump += bio_mask * 0.06
+        albedo = np.clip(albedo + halo[..., None] * glow_edge[None, None, :] * (biolum * 0.18), 0.0, 1.0)
+
+    # ---- Material parameters for Principled BSDF
+    sss_weight = (
+        0.05 if integ == "carapace"
+        else (0.16 + sss_warm * 0.18 if integ == "scales" else 0.28 + sss_warm * 0.30)
+    )
+    # Biological subsurface scattering radius (tinted by alien ichor/blood hue rather than hardcoded human red)
+    ichor_rgb = hsl((base_hue * 0.35 + 10.0 + v[101] * 25.0) % 360.0, 75.0, 52.0)
+    sss_radius = np.clip(0.25 + ichor_rgb * 0.95, 0.15, 1.25).tolist()
 
     params = dict(
-        roughness=float(np.clip(0.62 - (v[84] + 1) / 2 * 0.4 + pores * 0.12, 0.22, 0.8)),
-        metallic=float(max(0.0, (v[86] + 0.2) * 0.45)),
-        coat=float((v[88] + 1) / 2 * 0.35),
+        roughness=base_rough,
+        metallic=float(max(0.18 if integ == "carapace" else 0.0, max(0.0, (v[86] + 0.2) * 0.48))),
+        coat=float(max(0.82 if integ == "mucosal" else (0.45 if integ == "carapace" else 0.0), (v[88] + 1.0) * 0.5 * 0.42)),
+        coat_roughness=float(0.04 if integ == "mucosal" else 0.18),
         sheen=float(max(0.0, (v[85] + 0.3) / 1.3)),
-        sheen_hue=float((base_hue + 130) % 360),
-        bump_strength=float(0.25 + scale_d * 0.4 + pores * 0.2 + scars * 0.2),
-        emission_strength=float(biolum * 3.0),
-        subsurface=float(0.15 + sss_warm * 0.25),
-        sss_hue=float(base_hue * 0.25 + 8),
-        horn_color=hsl(latent_to_hue(v[90]), 24, max(6, 34 - chitin_dark * 24)).tolist(),
+        sheen_hue=float((base_hue + 130.0) % 360.0),
+        bump_strength=float(np.clip(0.28 + scale_d * 0.38 + pores * 0.18 + scars * 0.16, 0.15, 0.95)),
+        emission_strength=float(biolum * 2.8),
+        subsurface=float(sss_weight),
+        sss_scale=float(0.038 if integ in ("dermis", "mucosal") else 0.018),
+        sss_radius=sss_radius,
+        horn_color=hsl(latent_to_hue(v[90]), 22.0, max(6.0, 34.0 - chitin_dark * 24.0)).tolist(),
     )
-    return np.clip(A.img, 0, 1), np.clip(Bp.img[..., 0], 0, 1), np.clip(E.img, 0, 1), params
+    return (
+        np.clip(albedo, 0.0, 1.0).astype(np.float32),
+        np.clip(bump, 0.0, 1.0).astype(np.float32),
+        np.clip(rough, 0.04, 0.96).astype(np.float32),
+        np.clip(emit, 0.0, 1.0).astype(np.float32),
+        params,
+    )
 
 
-def eye_texture(v, size=512):
-    v = np.asarray(v, float)
-    slit, iris_l, sclera, facet = (v[21] + 1) / 2, (v[22] + 1) / 2, (v[23] + 1) / 2, (v[27] + 1) / 2
+def eye_texture(v: np.ndarray, size: int = 512, cats: dict[str, str] | None = None) -> np.ndarray:
+    """Photorealistic procedural eye texture tailored to `eye_type` (`lidded`, `lidless`, `compound`, `slit_pit`)."""
+    v = np.asarray(v, dtype=np.float64)
+    cats = normalize_cats(cats, v)
+    etype = cats["eye_type"]
+
+    slit = (v[21] + 1.0) * 0.5
+    iris_l = (v[22] + 1.0) * 0.5
+    sclera_d = (v[23] + 1.0) * 0.5
+    facet = max(0.85 if etype == "compound" else 0.0, (v[27] + 1.0) * 0.5)
+
     S = size
     k = S / 256.0
-    sc = (14 + (1 - sclera) * 140) / 255
-    P = Painter(S, np.broadcast_to(np.array([sc, min(1, sc + 8 / 255), min(1, sc + 16 / 255)]), (S, S, 3)).copy())
-    c = S / 2
-    hue = latent_to_hue(v[106])
-    lum = 28 + iris_l * 48
-    yy, xx = np.mgrid[0:S, 0:S]
-    d = np.hypot(xx - c, yy - c) / k
-    stops = [(8, hsl(hue, 90, min(88, lum + 25))), (8 + 0.55 * 70, hsl(hue + 25, 80, lum)),
-             (8 + 0.88 * 70, hsl(hue, 70, 14)), (78, np.zeros(3))]
-    iris = np.zeros((S, S, 3))
+    yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+    c = S * 0.5
+    dx = (xx - c) / k
+    dy = (yy - c) / k
+    d = np.hypot(dx, dy)
+    ang = np.arctan2(dy, dx)
+
+    # Rich iris hue: harmonize with biolum hue when glowing, else derive diverse natural pigment from v[106] & v[90]
+    iris_hue = (latent_to_hue(v[106]) * 0.75 + latent_to_hue(v[90]) * 0.25 + 35.0) % 360.0
+
+    if etype == "compound":
+        # Full-dome insectoid/crustacean hexagonal ommatidia array with iridescent dome falloff & pseudopupil
+        base_dome = hsl(iris_hue, 78.0, 28.0 + iris_l * 32.0)
+        rim_dome = hsl((iris_hue + 65.0) % 360.0, 88.0, 42.0 + iris_l * 24.0)
+        rad_f = np.clip(d / 110.0, 0.0, 1.0)[..., None]
+        img = base_dome[None, None, :] * (1.0 - rad_f * 0.72) + rim_dome[None, None, :] * (rad_f * 0.72)
+
+        step = 7.5 * k
+        row = np.floor(yy / (step * 0.866))
+        ox = (row % 2.0) * (step * 0.5)
+        hx = np.round((xx - ox) / step) * step + ox
+        hy = row * (step * 0.866)
+        hd = np.hypot(xx - hx, yy - hy) / (step * 0.52)
+        ommatidium_dome = np.clip(1.0 - hd ** 2, 0.0, 1.0)
+        septum = _smoothstep(0.68, 0.98, hd)
+        img = img * (0.58 + 0.68 * ommatidium_dome[..., None]) * (1.0 - septum[..., None] * (0.55 + 0.30 * facet))
+        pseudo = np.exp(-0.5 * ((d / 22.0) ** 2))[..., None]
+        img *= 1.0 - pseudo * 0.78
+        return np.clip(img, 0.0, 1.0).astype(np.float32)
+
+    # ---- Sclera with peripheral eyelid AO + fine radial episcleral capillaries
+    sc_base = (12.0 + (1.0 - sclera_d) * 185.0) / 255.0
+    sclera_rgb = np.array([sc_base, min(1.0, sc_base * 0.99 + 0.008), min(1.0, sc_base * 0.97 + 0.018)], dtype=np.float32)
+    # Soft scleral edge darkening so eyeball sits inside socket with natural ambient occlusion
+    edge_ao = np.clip(1.0 - 0.52 * _smoothstep(68.0, 122.0, d), 0.35, 1.0)[..., None]
+    img = np.broadcast_to(sclera_rgb, (S, S, 3)).copy() * edge_ao
+
+    if sclera_d < 0.75:
+        cap_wave = (1.0 - np.abs(np.sin(ang * 19.0 + np.sin(d * 0.14) * 2.4))) ** 12
+        cap_m = cap_wave * _smoothstep(76.0, 96.0, d) * (1.0 - sclera_d) * 0.22
+        cap_col = np.array([0.52, 0.12, 0.14], dtype=np.float32)
+        img = img * (1.0 - cap_m[..., None]) + cap_col[None, None, :] * cap_m[..., None]
+
+    # ---- Multi-layered Iris (stroma fibers, collarette ring, ciliary crypts, dark limbal ring)
+    r_iris = 80.0 if etype == "lidless" else 74.0
+    lum = 22.0 + iris_l * 46.0
+    if etype == "lidless" and sclera_d > 0.72:
+        # Classic deep obsidian/midnight glossy orb with subtle deep-nebula iris sheen
+        lum *= 0.45
+
+    c_pup_ring = hsl((iris_hue - 22.0) % 360.0, 88.0, min(84.0, lum + 18.0))
+    c_collarette = hsl((iris_hue + 18.0) % 360.0, 90.0, min(88.0, lum + 24.0))
+    c_stroma = hsl(iris_hue, 78.0, lum)
+    c_limbal = hsl(iris_hue, 65.0, max(4.0, lum * 0.18))
+
+    stops_r = [14.0, r_iris * 0.42, r_iris * 0.80, r_iris]
+    stops_c = [c_pup_ring, c_collarette, c_stroma, c_limbal]
+    iris = np.zeros((S, S, 3), dtype=np.float32)
     for ch in range(3):
-        iris[..., ch] = np.interp(d, [s for s, _ in stops], [col[ch] for _, col in stops])
-    ang = np.arctan2(yy - c, xx - c)
-    fib = (np.cos(ang * 56) * 0.5 + 0.5) ** 6 * ((d > 18) & (d < 74))
-    iris = iris + fib[..., None] * (hsl(hue, 100, 75) - iris) * 0.25
-    inside = (d < 78)[..., None]
-    edge = np.clip(78 - d, 0, 1)[..., None]
-    P.img = np.where(inside, P.img * (1 - edge) + iris * edge, P.img)
-    if facet > 0.15:
-        step = 12 * k
+        iris[..., ch] = np.interp(d, stops_r, [col[ch] for col in stops_c])
+
+    # Intricate multi-frequency radial stroma fibers & dark crypts
+    fib1 = (np.cos(ang * 64.0 + np.sin(d * 0.18) * 0.9) * 0.5 + 0.5) ** 4
+    fib2 = (np.cos(ang * 29.0 - np.cos(d * 0.12) * 1.2) * 0.5 + 0.5) ** 6
+    crypts = (np.sin(ang * 17.0 + d * 0.08) * np.cos(ang * 23.0 - d * 0.11))
+    stroma_zone = _smoothstep(14.0, 24.0, d) * _smoothstep(r_iris, r_iris - 8.0, d)
+    fib_col = hsl((iris_hue + 12.0) % 360.0, 95.0, min(92.0, lum + 30.0))
+    iris = iris + ((fib1 * 0.22 + fib2 * 0.18) * stroma_zone)[..., None] * (fib_col[None, None, :] - iris)
+    iris *= 1.0 - (np.maximum(0.0, crypts) ** 3 * stroma_zone * 0.32)[..., None]
+
+    # Collarette irregular scalloped ring
+    coll_r = r_iris * 0.44 + np.sin(ang * 13.0) * 2.2 + np.cos(ang * 21.0) * 1.4
+    coll_m = np.exp(-(((d - coll_r) / 2.6) ** 2)) * stroma_zone
+    iris = iris + (coll_m * 0.28)[..., None] * (c_collarette[None, None, :] - iris)
+
+    # Dark limbal ring framing the iris
+    limbal_m = _smoothstep(r_iris - 10.0, r_iris - 1.5, d) * _smoothstep(r_iris + 2.5, r_iris - 1.0, d)
+    iris *= 1.0 - (limbal_m * 0.68)[..., None]
+
+    blend_iris = _smoothstep(r_iris + 1.5, r_iris - 2.0, d)[..., None]
+    img = img * (1.0 - blend_iris) + iris * blend_iris
+
+    # Optional subtle faceting overlay on non-compound eyes if continuous v[27] > 0.25
+    if v[27] > 0.25:
+        f_eff = (v[27] - 0.25) / 0.75
+        step = 10.0 * k
         row = np.floor(yy / step)
-        cx = np.round((xx - (row % 2) * step / 2) / step) * step + (row % 2) * step / 2
-        cy = np.round(yy / step) * step
-        ring = np.abs(np.hypot(xx - cx, yy - cy) - step * 0.45) < 0.8 * k
-        m = (ring & (d < 88))[..., None]
-        P.img = np.where(m, P.img * (1 - facet * 0.65), P.img)
-    pw, ph = max(6, 32 * (1 - slit * 0.82)) * k, (34 + slit * 28) * k
-    pupil = (((xx - c) / pw) ** 2 + ((yy - c) / ph) ** 2) < 1
-    P.img[pupil] = np.array([2, 4, 8]) / 255
-    return np.clip(P.img, 0, 1)
+        cx_f = np.round((xx - (row % 2.0) * step * 0.5) / step) * step + (row % 2.0) * step * 0.5
+        cy_f = np.round(yy / step) * step
+        ring = _smoothstep(1.2 * k, 0.3 * k, np.abs(np.hypot(xx - cx_f, yy - cy_f) - step * 0.46))
+        m_f = (ring * _smoothstep(r_iris + 4.0, r_iris - 4.0, d))[..., None]
+        img *= 1.0 - m_f * (f_eff * 0.55)
+
+    # ---- Pupil (round -> vertical reptilian/feline slit, or horizontal slit for slit_pit)
+    if etype == "slit_pit":
+        pw, ph = 52.0 * k, max(5.0, 14.0 * (1.0 - slit * 0.55)) * k
+    else:
+        pw = max(4.5, 28.0 * (1.0 - slit * 0.84)) * k
+        ph = (28.0 + slit * 30.0) * k
+    p_dist = np.hypot((xx - c) / pw, (yy - c) / ph)
+    pupil_m = _smoothstep(1.06, 0.92, p_dist)[..., None]
+    pupil_rgb = np.array([0.006, 0.008, 0.014], dtype=np.float32)
+    img = img * (1.0 - pupil_m) + pupil_rgb[None, None, :] * pupil_m
+
+    return np.clip(img, 0.0, 1.0).astype(np.float32)

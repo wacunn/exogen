@@ -1,13 +1,16 @@
-"""Vector -> 3D parts (head, eyes, ears, horns, spines, tendrils) as numpy arrays.
+"""Hybrid (120-D continuous + 10 categorical) -> 3D parts as numpy arrays.
 
-Coordinates use the browser prototype's convention: y up, +z toward the viewer.
-The renderer converts to Blender's z-up frame.
+Coordinates use EXO-GEN's studio convention: +x right, +y up, +z toward the viewer.
+UV convention on the head sphere: u = 0.5 is the front face centerline (+z),
+u = 0 / 1 is the posterior cranial seam (-z), and v = 1 is the crown (+y).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import lru_cache
 import numpy as np
+
+from .latent import normalize_cats
 
 
 @dataclass
@@ -27,15 +30,15 @@ def _g2(x, y, cx, cy, sx, sy):
     return np.exp(-0.5 * (((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2))
 
 
-@lru_cache(maxsize=8)
-def _uv_sphere(ws: int, hs: int):
-    """three.js SphereGeometry(1, ws, hs) layout, with seam/pole duplicates welded.
+def _smoothstep(edge0, edge1, x):
+    t = np.clip((x - edge0) / (edge1 - edge0 + 1e-12), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
-    Returns unit vertices (M, 3), per-corner UVs (sum of face sizes, 2), faces (indices into the M vertices).
-    Welding happens once per resolution, so the topology is identical for every vector and the renderer
-    can update vertex positions in place.
-    """
-    raw, uvs, faces = _uv_sphere_raw(ws, hs)
+
+@lru_cache(maxsize=8)
+def _uv_sphere(ws: int, hs: int, foveated: bool = True):
+    """Foveated unit sphere with posterior seam (u=0/1 at -z, u=0.5 at +z front face), welded once."""
+    raw, uvs, faces = _uv_sphere_raw(ws, hs, foveated=foveated)
     keys = np.round(raw, 6) + 0.0
     _, first, inv = np.unique(keys, axis=0, return_index=True, return_inverse=True)
     inv = np.asarray(inv).ravel()
@@ -44,15 +47,24 @@ def _uv_sphere(ws: int, hs: int):
     return raw[first], loop_uv, welded
 
 
-def _uv_sphere_raw(ws: int, hs: int):
-    phi = np.linspace(0, 2 * np.pi, ws + 1)
-    th = np.linspace(0, np.pi, hs + 1)
+def _uv_sphere_raw(ws: int, hs: int, foveated: bool = True):
+    u_lin = np.linspace(0.0, 1.0, ws + 1)
+    v_lin = np.linspace(0.0, 1.0, hs + 1)
+    if foveated:
+        # Concentrate ~2.2x more vertices across the front face (u ~ 0.5, th ~ pi/2) for crisp eyelids/nostrils/lips
+        phi = 2.0 * np.pi * u_lin - 0.28 * np.sin(2.0 * np.pi * (u_lin - 0.5))
+        th = np.pi * v_lin + 0.16 * np.sin(2.0 * np.pi * v_lin)
+    else:
+        phi = 2.0 * np.pi * u_lin
+        th = np.pi * v_lin
+
     TH, PH = np.meshgrid(th, phi, indexing="ij")
-    x = -np.cos(PH) * np.sin(TH)
+    x = -np.sin(PH) * np.sin(TH)
     y = np.cos(TH)
-    z = np.sin(PH) * np.sin(TH)
+    z = -np.cos(PH) * np.sin(TH)
     verts = np.stack([x, y, z], -1).reshape(-1, 3)
-    uvs = np.stack([PH / (2 * np.pi), 1 - TH / np.pi], -1).reshape(-1, 2)
+    # Exact spherical UVs matching (nx, ny, nz) so 3D spherical textures align pixel-for-pixel
+    uvs = np.stack([PH / (2.0 * np.pi), 1.0 - TH / np.pi], -1).reshape(-1, 2)
     faces = []
     W = ws + 1
     for iy in range(hs):
@@ -74,174 +86,590 @@ def _noise3(x, y, z):
             + np.cos(x * 13.7 + y * 12.3 - z * 11.9) * 0.125)
 
 
-def eye_layout(v):
-    eye_x = 0.28 + v[16] * 0.085
-    eye_y = 0.11
-    sec_active = max(0.0, (v[19] + 0.1) / 1.1)
-    return eye_x, eye_y, sec_active
+def eye_specs(v: np.ndarray, cats: dict[str, str] | None = None) -> list[dict]:
+    """Return anatomical eye descriptors for 0, 1, 2, 3, 4, or 6 eyes."""
+    cats = normalize_cats(cats, v)
+    ec = cats["eye_count"]
+    if ec == "none":
+        return []
+
+    eye_x = 0.27 + v[16] * 0.085
+    eye_y = 0.115
+    base_s = 0.90 + v[15] * 0.42
+    slant = v[18]
+
+    if ec == "cyclops":
+        return [dict(name="eye_cyclops", nx=0.0, ny=eye_y + 0.03, scale=base_s * 1.32, slant=0.0, role="cyclops")]
+
+    if ec == "hex":
+        # Crisp 6-eye arachnid/mantid arc: inner primary pair, upper-mid pair, and lateral pair
+        p_x = max(0.16, eye_x * 0.74)
+        specs = []
+        for i, side in enumerate((-1, 1)):
+            specs.append(dict(name=f"eye_primary_{i}", nx=side * p_x, ny=eye_y - 0.01, scale=base_s * 0.88, slant=side * slant, role="primary"))
+            specs.append(dict(name=f"eye_secondary_{i}", nx=side * (p_x + 0.14), ny=eye_y + 0.145, scale=base_s * 0.68, slant=side * slant * 0.85, role="secondary"))
+            specs.append(dict(name=f"eye_cluster_{i}", nx=side * (p_x + 0.25), ny=eye_y - 0.02, scale=base_s * 0.56, slant=side * slant * 1.1, role="cluster"))
+        return specs
+
+    specs = []
+    for i, side in enumerate((-1, 1)):
+        specs.append(dict(
+            name=f"eye_primary_{i}",
+            nx=side * eye_x,
+            ny=eye_y,
+            scale=base_s,
+            slant=side * slant,
+            role="primary",
+        ))
+
+    if ec == "quad":
+        sec_s = base_s * (0.68 + 0.16 * max(0.0, (v[19] + 1.0) * 0.5))
+        for i, side in enumerate((-1, 1)):
+            specs.append(dict(
+                name=f"eye_secondary_{i}",
+                nx=side * min(0.54, eye_x * 1.12),
+                ny=eye_y + 0.175,
+                scale=sec_s,
+                slant=side * slant * 0.85,
+                role="secondary",
+            ))
+
+    if ec == "triad":
+        tert_s = base_s * (0.66 + 0.20 * max(0.0, (v[20] + 1.0) * 0.5))
+        specs.append(dict(
+            name="eye_tertiary",
+            nx=0.0,
+            ny=eye_y + 0.215,
+            scale=tert_s,
+            slant=0.0,
+            role="tertiary",
+        ))
+    return specs
 
 
-def build_head(v, ws: int = 160, hs: int = 120) -> Part:
-    n, loop_uvs, faces = _uv_sphere(ws, hs)
-    nx, ny, nz = n[:, 0].copy(), n[:, 1].copy(), n[:, 2].copy()
+def _deform_cranium_and_bust(v: np.ndarray, cats: dict[str, str], nx: np.ndarray, ny: np.ndarray, nz: np.ndarray):
+    """Evaluate macro cranium, jaw, cheeks, bust/neck, dermal relief, and eigen-harmonics at arbitrary sphere dirs."""
     absx = np.abs(nx)
     sgn = np.sign(nx)
-    front = np.maximum(0, nz)
+    front = np.maximum(0.0, nz)
+    back = np.maximum(0.0, -nz)
 
     cran_elong, occ_crest, sag_ridge, temp_w, face_len = v[0], v[1], v[2], v[3], v[4]
     crown_taper, skull_asym, par_bulge, cran_ridges, vault_h = v[5], v[6], v[7], v[8], v[9]
     occ_prot, fore_slope, fore_h, temp_hollow, robust = v[10], v[11], v[12], v[13], v[14]
-    eye_size, orb_depth, eye_slant = v[15], v[17], v[18]
-    tert_eye, brow_over, brow_h, brow_arch, tear = v[20], v[24], v[25], v[26], v[29]
-    nose_h, nostril_w, olf_pit, snout, septum = v[30], v[31], v[32], v[33], v[34]
-    gills, nose_len, bridge_w, tip_up, tip_proj = v[35], v[36], v[37], v[38], v[39]
-    bridge_bump, nostril_flare, tip_w, nose_crest, nasolabial = v[40], v[41], v[42], v[43], v[44]
-    jaw_w, chin_proj, mand_split, upper_lip, mouth_w = v[45], v[46], v[47], v[48], v[49]
-    mouth_slant, cheek_prom, cheek_h, buccal, jaw_angle = v[50], v[51], v[52], v[53], v[54]
-    lower_lip, chin_w, chin_h, philtrum, neck_thick = v[55], v[56], v[57], v[58], v[59]
+    jaw_w, chin_proj, mand_split = v[45], v[46], v[47]
+    cheek_prom, cheek_h, buccal, jaw_angle = v[51], v[52], v[53], v[54]
+    chin_w, chin_h, neck_thick = v[56], v[57], v[59]
     crest_serr, lat_flanges = v[73], v[74]
     chitin, furrow, nodules, sub_ridges, wrinkles, armor = v[76], v[77], v[80], v[82], v[83], v[89]
     eig = v[111:120]
 
-    eye_x, eye_y, sec_active = eye_layout(v)
     y_scale = 1.06 + cran_elong * 0.14 + face_len * 0.11
-    neck_start_y = -0.62 * y_scale
 
     x = nx * (0.76 + temp_w * 0.12 + robust * 0.05)
     y = ny * y_scale
-    z = nz * (0.84 + occ_prot * 0.12 + robust * 0.04)
+    # Restrict occ_prot strictly to posterior cranium (nz < 0) so front face never swallows the eyes
+    z = nz * (0.84 + robust * 0.04) - back * (occ_prot * 0.18)
 
-    # --- cranial vault (upper hemisphere)
-    top = ny > 0.05
-    top_f = np.where(top, np.power(np.clip(ny, 0, None), 1.3), 0.0)
+    # --- Cranial vault (C1-smooth upper hemisphere ramp)
+    top_f = _smoothstep(-0.04, 0.92, ny)
+    top = ny > -0.04
     y += top_f * (0.14 + vault_h * 0.24 + fore_h * 0.10)
     x *= 1.0 + top_f * (par_bulge * 0.18 - crown_taper * 0.22)
-    z -= top_f * fore_slope * 0.16
-    z += np.where(nz < 0, nz * top_f * (0.18 + cran_elong * 0.28 + occ_prot * 0.2), 0.0)
-    center = np.exp(-(absx / 0.14) ** 2)
-    serr = np.maximum(0, np.sin(nz * 22.0 + ny * 10.0)) * crest_serr * 0.085 if crest_serr > 0.05 else 0.0
-    crest = (sag_ridge * 0.13 + occ_crest * 0.14 * np.maximum(0, -nz) + serr) * top_f * center
+    z -= top_f * fore_slope * 0.15 * (0.35 + 0.65 * front)
+    z -= back * top_f * (0.18 + cran_elong * 0.28 + max(0.0, occ_prot) * 0.16)
+
+    center = np.exp(-((absx / 0.13) ** 2))
+    serr = np.maximum(0.0, np.sin(nz * 22.0 + ny * 10.0)) * crest_serr * 0.085 if crest_serr > 0.05 else 0.0
+    crest = (sag_ridge * 0.13 + occ_crest * 0.15 * back + serr) * top_f * center
     y += np.where(top, np.maximum(-0.04, crest), 0.0)
-    z += np.where(top, np.maximum(-0.04, crest * nz * 0.7), 0.0)
-    x -= np.where(top, sgn * _g2(absx, ny, 0.62, 0.34, 0.18, 0.18) * temp_hollow * 0.065, 0.0)
+    z += np.where(top, np.maximum(-0.04, crest * nz * 0.65), 0.0)
+
+    # Temporal line & temple hollowing
+    temp_m = _g2(absx, ny, 0.62, 0.32, 0.17, 0.18)
+    x -= np.where(top, sgn * temp_m * (0.018 + temp_hollow * 0.065), 0.0)
     if abs(cran_ridges) > 0.05:
-        ridge = np.sin(absx * 26.0 + ny * 8.0) * top_f * cran_ridges * 0.032
+        ridge = np.sin(absx * 25.0 + ny * 8.5) * top_f * cran_ridges * 0.030
         x += nx * ridge
         z += nz * ridge
 
-    # --- lateral flanges
+    # --- Lateral flanges
     if abs(lat_flanges) > 0.05:
-        fm = _g2(absx, ny, 0.78, -0.05, 0.18, 0.34) * (1 - front * 0.65)
+        fm = _g2(absx, ny, 0.78, -0.04, 0.18, 0.34) * (1.0 - front * 0.65)
         x += sgn * fm * lat_flanges * 0.16
         z -= fm * max(0.0, lat_flanges) * 0.10
 
-    # --- lower face, jaw, chin, neck (single pass; smoothstep neck blend)
-    low = (ny < 0).astype(float)
-    low_f = np.minimum(1, -ny) * low
-    x *= 1.0 - low_f * (0.32 - jaw_w * 0.18 - robust * 0.06)
-    hollow = _g2(absx, ny, 0.42, -0.26, 0.17, 0.17) * front * low
-    x -= sgn * hollow * (0.02 + buccal * 0.085)
-    z -= hollow * (0.02 + buccal * 0.075)
-    chin_span = 0.18 + chin_w * 0.08
-    chin = _g2(absx, ny, 0.0, -0.52 - chin_h * 0.03, chin_span, 0.11) * front * low
-    z += chin * (0.09 + chin_proj * 0.14 + robust * 0.04)
+    # --- Lower face, jaw, chin (C2-smooth ramp across ny=0 so zero equatorial crease ever appears)
+    low = _smoothstep(0.10, -0.12, ny)
+    low_f = _smoothstep(0.08, -0.88, ny)
+    x *= 1.0 - low_f * (0.31 - jaw_w * 0.18 - robust * 0.06)
+
+    hollow = _g2(absx, ny, 0.43, -0.25, 0.16, 0.16) * front * low
+    x -= sgn * hollow * (0.024 + buccal * 0.085)
+    z -= hollow * (0.020 + buccal * 0.070)
+
+    chin_span = 0.17 + chin_w * 0.08
+    chin = _g2(absx, ny, 0.0, -0.52 - chin_h * 0.03, chin_span, 0.105) * front * low
+    z += chin * (0.085 + chin_proj * 0.135 + robust * 0.04)
     y -= chin * (0.03 + chin_h * 0.07 + chin_proj * 0.03)
-    if mand_split > 0.05:
-        z -= _g2(absx, ny, 0.0, -0.52, 0.045, 0.12) * front * low * mand_split * 0.12
-    jc = _g2(absx, ny, 0.52, -0.38, 0.16, 0.13) * low
-    x += sgn * jc * (jaw_angle * 0.095 + robust * 0.03)
-    z += jc * jaw_angle * 0.035
-    neck = ny < -0.58
-    nt = np.clip((-ny - 0.58) / 0.42, 0, 1) * neck
-    blend = nt * nt * (3 - 2 * nt)
-    nr = 0.34 + neck_thick * 0.08 + robust * 0.03
-    flare = nt ** 2.1 * 0.36
-    tx = nx * (nr + flare)
-    tz = nz * (nr * 0.95 + flare * 0.65) - 0.10 * blend
-    ty = neck_start_y - nt * 0.54
-    x = x * (1 - blend) + tx * blend
-    z = z * (1 - blend) + tz * blend
-    y = y * (1 - blend) + ty * blend
-    z += np.exp(-((absx - 0.28) / 0.14) ** 2) * front * np.sin(nt * np.pi) * 0.042 * neck
 
-    # --- cheekbones
-    cm = _g2(absx, ny, 0.46, -0.04 + cheek_h * 0.08, 0.20, 0.14) * (0.4 + 0.6 * front)
-    x += sgn * cm * (0.06 + cheek_prom * 0.12)
-    z += cm * (0.05 + cheek_prom * 0.11)
+    if cats["mouth_type"] == "mandible" or mand_split > 0.05:
+        split_amt = max(0.45, (mand_split + 1.0) * 0.5) if cats["mouth_type"] == "mandible" else mand_split
+        z -= _g2(absx, ny, 0.0, -0.49, 0.048, 0.13) * front * low * split_amt * 0.14
 
-    # --- front face: orbits, brows, nose, mouth
-    F = front * (front > 0.15)
-    slant = (absx - eye_x) * eye_slant * 0.18
-    z -= _g2(absx, ny - slant, eye_x, eye_y, 0.145 + eye_size * 0.055, 0.095 + eye_size * 0.035) * F * (0.15 + orb_depth * 0.09)
-    if sec_active > 0.05:
-        z -= _g2(absx, ny - slant * 0.8, eye_x * 1.06, eye_y + 0.175, 0.125, 0.075) * F * sec_active * (0.13 + orb_depth * 0.06)
-    if tert_eye > 0.25:
-        z -= _g2(absx, ny, 0.0, 0.34, 0.09, 0.07) * F * (tert_eye - 0.25) * 0.16
-    arch = np.exp(-((absx - eye_x * 1.05) / 0.16) ** 2) * brow_arch * 0.055
-    brow_y = eye_y + (0.26 if sec_active > 0.25 else 0.13) + brow_h * 0.045 + arch
-    z += _g2(absx, ny - slant * 0.45, eye_x * 0.95, brow_y, 0.22, 0.065) * F * (0.065 + brow_over * 0.11 + robust * 0.04)
-    if abs(tear) > 0.05:
-        z -= _g2(absx, ny, eye_x * 0.82, eye_y - 0.11, 0.09, 0.05) * F * tear * 0.045
+    jc = _g2(absx, ny, 0.54, -0.37, 0.15, 0.12) * low
+    x += sgn * jc * (0.015 + jaw_angle * 0.095 + robust * 0.03)
+    z += jc * jaw_angle * 0.030
 
-    tip_y = -0.15 - nose_len * 0.065
-    bridge_cy = (0.07 + tip_y) * 0.5
-    bridge_sx = 0.068 + bridge_w * 0.038
-    z += _g2(absx, ny, 0.0, bridge_cy, bridge_sx, 0.15 + nose_len * 0.04) * F * (0.075 + nose_h * 0.11 + nose_crest * 0.055)
-    z += _g2(absx, ny, 0.0, bridge_cy + 0.02, bridge_sx * 0.85, 0.055) * F * bridge_bump * 0.065
-    tip = _g2(absx, ny, 0.0, tip_y, 0.075 + tip_w * 0.045, 0.065) * F
-    z += tip * (0.085 + tip_proj * 0.12 + snout * 0.14)
-    y += tip * tip_up * 0.065
-    wing_x = 0.085 + nostril_flare * 0.045 + nostril_w * 0.025
-    wing = _g2(absx, ny, wing_x, tip_y - 0.015, 0.045 + nostril_flare * 0.018, 0.042) * F
-    z += wing * (0.04 + nostril_flare * 0.055)
-    x += sgn * wing * nostril_flare * 0.04
-    z -= _g2(absx, ny, wing_x * 0.78, tip_y - 0.032, 0.032 + nostril_w * 0.014, 0.030) * F * (0.045 + olf_pit * 0.075)
-    sept = _g2(absx, ny, 0.0, tip_y - 0.035, 0.024, 0.04) * F
-    z += sept * (0.02 + septum * 0.045)
-    y -= sept * septum * 0.03
-    if nasolabial > 0.05:
-        fold_x = 0.16 + np.maximum(0, -0.14 - ny) * 0.25
-        z -= _g2(absx, ny, fold_x, -0.26, 0.035, 0.12) * F * nasolabial * 0.038
-    if gills > 0.15:
-        z -= _g2(absx, ny, 0.36, -0.18, 0.11, 0.12) * F * np.sin(ny * 65.0) * gills * 0.028
+    # --- Zygomatic arch / cheekbones
+    cm = _g2(absx, ny, 0.46, -0.035 + cheek_h * 0.08, 0.19, 0.125) * (0.42 + 0.58 * front)
+    x += sgn * cm * (0.065 + cheek_prom * 0.12)
+    z += cm * (0.045 + cheek_prom * 0.095)
 
-    mouth_span = 0.17 + mouth_w * 0.085
-    corner_y = -0.36 + (absx / max(0.1, mouth_span)) ** 2 * mouth_slant * 0.065
-    z += _g2(absx, ny, 0.0, corner_y + 0.025, mouth_span, 0.030) * F * (0.042 + upper_lip * 0.065)
-    z += _g2(absx, ny, 0.0, corner_y - 0.032, mouth_span * 0.86, 0.035) * F * (0.044 + lower_lip * 0.068)
-    z -= _g2(absx, ny, 0.0, corner_y - 0.002, mouth_span * 0.95, 0.015) * F * 0.065
-    z -= _g2(absx, ny, 0.0, (tip_y - 0.03 + corner_y) * 0.5, 0.032, 0.055) * F * (0.02 + philtrum * 0.038)
+    # --- True cylindrical portrait neck & bust (eliminates south-pole turnip pinching)
+    horiz_r = np.hypot(nx, nz)
+    ux = np.where(horiz_r > 1e-6, nx / np.maximum(horiz_r, 1e-6), 0.0)
+    uz = np.where(horiz_r > 1e-6, nz / np.maximum(horiz_r, 1e-6), -1.0)
+    bust = cats["bust_type"]
 
-    # --- macro skin relief
-    if chitin > 0.15 or armor > 0.15:
-        pb = (chitin * 0.025 + armor * 0.02) * np.abs(np.sin(ny * 14.0 + absx * 4.0))
+    neck_start = -0.53
+    nt = np.clip((-ny - (-neck_start)) / (1.0 + neck_start), 0.0, 1.0)
+    blend = _smoothstep(0.0, 0.58, nt)
+    # Close bottom cap cleanly below camera frame so mesh remains manifold
+    cap_taper = 1.0 - 0.88 * _smoothstep(0.92, 1.0, nt)
+
+    if bust == "stalk":
+        nr = 0.21 + neck_thick * 0.055 + robust * 0.02
+        sh_w = (nr + (nt ** 2.6) * 0.34) * cap_taper
+        sh_d = (nr * 0.92 + (nt ** 2.6) * 0.22) * cap_taper
+        ty = -0.60 * y_scale - nt * 0.88
+        ring_wave = np.sin(nt * 34.0) * 0.008 * (1.0 - nt * 0.5)
+        tx = ux * (sh_w + ring_wave)
+        tz = uz * (sh_d + ring_wave) - 0.12 * blend
+    elif bust == "cowl":
+        nr = 0.42 + neck_thick * 0.08 + robust * 0.04 + max(0.0, lat_flanges) * 0.08
+        sh_w = (nr + (nt ** 1.55) * 0.62) * cap_taper
+        sh_d = (nr * 0.88 + (nt ** 1.8) * 0.34) * cap_taper
+        ty = -0.56 * y_scale - nt * 0.86
+        cowl_ridge = np.cos(ux * 3.2) * 0.025 * (1.0 - front * 0.5)
+        tx = ux * sh_w
+        tz = uz * (sh_d + cowl_ridge) - 0.08 * blend
+    else:  # "humanoid" or "gilled"
+        nr = 0.31 + neck_thick * 0.075 + robust * 0.03
+        # Elliptical neck flaring into trapezius & clavicles
+        trap_w = (nt ** 1.95) * 0.56
+        trap_d = (nt ** 2.2) * 0.26
+        sh_w = (nr + trap_w) * cap_taper
+        sh_d = (nr * 0.90 + trap_d) * cap_taper
+        ty = -0.58 * y_scale - nt * 0.86
+        # Sternocleidomastoid (SCM) muscle cords + suprasternal throat hollow
+        scm_path = 0.34 * (1.0 - nt * 0.72)
+        scm = np.exp(-(((np.abs(ux) - scm_path) / 0.15) ** 2)) * np.maximum(0.0, uz) * np.sin(nt * np.pi) * 0.036
+        notch = _g2(ux, nt, 0.0, 0.62, 0.16, 0.16) * np.maximum(0.0, uz) * 0.032
+        clav = _g2(np.abs(ux), nt, 0.55, 0.74, 0.28, 0.08) * np.maximum(0.0, uz) * 0.028
+        gill_cut = 0.0
+        if bust == "gilled":
+            gill_zone = _g2(np.abs(ux), nt, 0.78, 0.38, 0.22, 0.22) * (0.3 + 0.7 * np.maximum(0.0, uz))
+            gill_cut = gill_zone * np.sin(nt * 46.0) * 0.032
+        tx = ux * (sh_w - gill_cut * 0.7)
+        tz = uz * sh_d + scm + clav - notch - gill_cut * 0.4 - 0.10 * blend
+
+    # Submental tuck under the chin so jawline casts a crisp portrait shadow onto the neck
+    submental = _g2(absx, ny, 0.0, -0.58, 0.24, 0.065) * front
+    z -= submental * 0.045
+
+    x = x * (1.0 - blend) + tx * blend
+    y = y * (1.0 - blend) + ty * blend
+    z = z * (1.0 - blend) + tz * blend
+
+    # --- Tympanic ear membrane sculpted into temporal cranium when ear_type == "tympanic"
+    if cats["ear_type"] == "tympanic":
+        ear_s = 0.085 + (v[60] + 1.0) * 0.035
+        ear_cy = 0.03 + v[63] * 0.10
+        side_m = (absx > 0.55).astype(float)
+        d_tymp = np.hypot((ny - ear_cy) / ear_s, (nz + 0.05) / (ear_s * 0.82))
+        ring = np.exp(-(((d_tymp - 1.0) / 0.18) ** 2)) * side_m
+        drum = _smoothstep(0.95, 0.25, d_tymp) * side_m
+        x += sgn * (ring * 0.024 - drum * 0.028)
+
+    # --- Epidermal macro-relief (smooth sin^2 plates so no C0 ridge cusps)
+    if cats["integument"] == "carapace" or chitin > 0.35 or armor > 0.35:
+        c_amt = max(0.35 if cats["integument"] == "carapace" else 0.0, max(0.0, chitin) * 0.5 + max(0.0, armor) * 0.45)
+        pb = c_amt * 0.032 * (np.cos(ny * 12.0 + absx * 3.8) * 0.5 + 0.5) ** 2
         x += nx * pb
         z += nz * pb
-    if abs(furrow) > 0.1 or abs(sub_ridges) > 0.1:
-        d = _noise3(nx * 2.1, ny * 2.1, nz * 2.1) * (furrow * 0.025 + sub_ridges * 0.025)
-        x += nx * d; y += ny * d; z += nz * d
+    if abs(furrow) > 0.08 or abs(sub_ridges) > 0.08:
+        d = _noise3(nx * 2.2, ny * 2.2, nz * 2.2) * (furrow * 0.024 + sub_ridges * 0.024)
+        x += nx * d
+        y += ny * d
+        z += nz * d
     if nodules > 0.1:
-        nod = np.maximum(0, np.sin(nx * 19.0) * np.cos(ny * 19.0) * np.sin(nz * 19.0)) ** 3 * nodules * 0.045
-        x += nx * nod; y += ny * nod; z += nz * nod
-    if wrinkles > 0.1:
-        wm = (front > 0.25) & (ny > 0.15) & (ny < 0.55)
-        z += np.where(wm, np.sin(ny * (42.0 + wrinkles * 36.0)) * wrinkles * 0.010 * front, 0.0)
+        nod = np.maximum(0.0, np.sin(nx * 19.0) * np.cos(ny * 19.0) * np.sin(nz * 19.0)) ** 3 * nodules * 0.040
+        x += nx * nod
+        y += ny * nod
+        z += nz * nod
+    if wrinkles > 0.08:
+        wm = (front > 0.25) & (ny > 0.16) & (ny < 0.56)
+        z += np.where(wm, np.sin(ny * (44.0 + wrinkles * 34.0)) * wrinkles * 0.009 * front, 0.0)
 
-    # --- eigen-identity harmonics
+    # --- 9 Eigen-Identity harmonics
     e = eig
     ed = (e[0] * np.sin(ny * 5.0) * np.cos(absx * 4.0) * 0.022
-          + e[1] * np.cos(nz * 6.0) * np.sin(ny * 3.0) * 0.022
-          + e[2] * np.sin(absx * 9.0 + ny * 4.0) * 0.018
-          + e[3] * np.cos(ny * 8.0 - nz * 5.0) * 0.018
-          + e[4] * np.sin(nx * 7.0 * nz) * 0.015
-          + e[5] * np.cos((absx + ny) * 10.0) * 0.014
-          + e[6] * np.sin((ny - nz) * 9.0) * 0.014
-          + e[7] * np.cos(absx * 12.0) * np.sin(nz * 6.0) * 0.012
-          + e[8] * np.sin(ny * 11.0) * 0.012)
-    x += nx * ed; y += ny * ed; z += nz * ed
-    x += skull_asym * 0.03 * np.sin(ny * 3.5)
+          + e[1] * np.cos(nz * 6.0) * np.sin(ny * 3.0) * 0.020
+          + e[2] * np.sin(absx * 9.0 + ny * 4.0) * 0.017
+          + e[3] * np.cos(ny * 8.0 - nz * 5.0) * 0.017
+          + e[4] * np.sin(nx * 7.0 * nz) * 0.014
+          + e[5] * np.cos((absx + ny) * 10.0) * 0.013
+          + e[6] * np.sin((ny - nz) * 9.0) * 0.013
+          + e[7] * np.cos(absx * 12.0) * np.sin(nz * 6.0) * 0.011
+          + e[8] * np.sin(ny * 11.0) * 0.011)
+    x += nx * ed
+    y += ny * ed
+    z += nz * ed
+    x += skull_asym * 0.028 * np.sin(ny * 3.5) * (1.0 - blend * 0.8)
 
-    return Part("head", np.stack([x, y, z], -1), faces, None, "skin", loop_uvs=loop_uvs, closed=True)
+    return x, y, z
+
+
+def _eval_surface_point(v: np.ndarray, cats: dict[str, str], dx: float, dy: float, dz: float) -> np.ndarray:
+    """Evaluate exact 3D point on the deformed cranial/bust base at direction `(dx, dy, dz)`."""
+    nrm = float(np.hypot(np.hypot(dx, dy), dz)) or 1.0
+    nx = np.array([dx / nrm])
+    ny = np.array([dy / nrm])
+    nz = np.array([dz / nrm])
+    x, y, z = _deform_cranium_and_bust(v, cats, nx, ny, nz)
+    return np.array([float(x[0]), float(y[0]), float(z[0])])
+
+
+def _sculpt_mid_and_lower_face(v: np.ndarray, cats: dict[str, str], nx, ny, nz, x, y, z):
+    """Sculpt brows, nose_type, gills, and mouth_type before socket/eyelid carving."""
+    absx = np.abs(nx)
+    sgn = np.sign(nx)
+    front = np.maximum(0.0, nz)
+    F = front * _smoothstep(0.08, 0.30, front)
+
+    orb_depth, eye_slant = v[17], v[18]
+    brow_over, brow_h, brow_arch, tear = v[24], v[25], v[26], v[29]
+    nose_h, nostril_w, olf_pit, snout, septum = v[30], v[31], v[32], v[33], v[34]
+    gills, nose_len, bridge_w, tip_up, tip_proj = v[35], v[36], v[37], v[38], v[39]
+    bridge_bump, nostril_flare, tip_w, nose_crest, nasolabial = v[40], v[41], v[42], v[43], v[44]
+    upper_lip, mouth_w, mouth_slant, lower_lip, philtrum = v[48], v[49], v[50], v[55], v[58]
+    robust = v[14]
+
+    specs = eye_specs(v, cats)
+    eye_x = 0.27 + v[16] * 0.085
+    eye_y = 0.115
+
+    # --- Supraorbital brow ridge (adapts to eye_count)
+    if cats["eye_count"] == "none":
+        # Subtle fused vestigial orbital plate depression under continuous skin
+        vest = _g2(absx, ny, eye_x, eye_y, 0.14, 0.08) * F
+        z -= vest * (0.045 + max(0.0, orb_depth) * 0.04)
+        z += _g2(absx, ny, eye_x * 0.9, eye_y + 0.11 + brow_h * 0.04, 0.22, 0.06) * F * (0.045 + brow_over * 0.08)
+    elif cats["eye_count"] == "cyclops":
+        arch = np.exp(-((absx / 0.22) ** 2)) * brow_arch * 0.05
+        by = eye_y + 0.19 + brow_h * 0.045 + arch
+        z += _g2(absx, ny, 0.0, by, 0.28, 0.065) * F * (0.075 + brow_over * 0.11 + robust * 0.04)
+    else:
+        top_eye_y = max(s["ny"] for s in specs)
+        slant = (absx - eye_x) * eye_slant * 0.18
+        arch = np.exp(-(((absx - eye_x * 1.02) / 0.15) ** 2)) * brow_arch * 0.055
+        by = top_eye_y + 0.125 + brow_h * 0.045 + arch
+        z += _g2(absx, ny - slant * 0.45, eye_x * 0.92, by, 0.21, 0.058) * F * (0.068 + brow_over * 0.11 + robust * 0.035)
+        # Glabellar furrow between heavy brows
+        if brow_over > 0.1:
+            z -= _g2(absx, ny, 0.0, by - 0.03, 0.032, 0.055) * F * brow_over * 0.032
+
+    if cats["eye_count"] not in ("none", "cyclops") and abs(tear) > 0.03:
+        # Tear trough / infraorbital groove running obliquely from medial canthus
+        tt_y = eye_y - 0.095 - np.maximum(0.0, absx - eye_x * 0.55) * 0.18
+        z -= _g2(absx, ny, eye_x * 0.82, tt_y, 0.095, 0.032) * F * (0.015 + tear * 0.045)
+
+    # --- Nose & Olfactory Anatomy (4 categorical bauplans)
+    ntype = cats["nose_type"]
+    tip_y = -0.145 - nose_len * 0.065
+
+    if ntype == "slits":
+        # Streamlined flat/slightly ridged nasal plate with crisp oblique recessed nostril slits
+        slit_x = 0.058 + nostril_flare * 0.025 + nostril_w * 0.018
+        slit_cy = -0.09 - nose_len * 0.05
+        # Oblique coordinate along slit axis
+        dx_s = absx - slit_x
+        dy_s = ny - slit_cy
+        u_along = dx_s * 0.55 + dy_s * 0.83
+        u_perp = -dx_s * 0.83 + dy_s * 0.55
+        slit_len = 0.048 + max(-0.015, nose_len * 0.018)
+        slit_w_s = 0.011 + (nostril_w + 1.0) * 0.007
+        pit = np.exp(-0.5 * ((u_along / slit_len) ** 2 + (u_perp / slit_w_s) ** 2)) * F
+        rim = np.exp(-0.5 * ((u_along / (slit_len * 1.25)) ** 2 + ((np.abs(u_perp) - slit_w_s * 1.6) / (slit_w_s * 0.9)) ** 2)) * F
+        z -= pit * (0.065 + (olf_pit + 1.0) * 0.045)
+        z += rim * 0.022
+
+    elif ntype in ("bridged", "snout"):
+        is_snout = ntype == "snout"
+        snout_boost = (0.14 + max(0.0, snout) * 0.12) if is_snout else max(0.0, snout) * 0.09
+        bridge_cy = (0.075 + tip_y) * 0.5
+        bridge_sx = (0.095 if is_snout else 0.058) + bridge_w * 0.032
+
+        # Dorsum / bridge + aquiline bump + nasal crest
+        dorsum = _g2(absx, ny, 0.0, bridge_cy, bridge_sx, 0.145 + nose_len * 0.038) * F
+        z += dorsum * (0.082 + nose_h * 0.105 + nose_crest * 0.050 + snout_boost * 0.75)
+        z += _g2(absx, ny, 0.0, bridge_cy + 0.025, bridge_sx * 0.80, 0.048) * F * bridge_bump * 0.065
+
+        # Broad rostrum projection for snout bauplan integrating upper jaw
+        if is_snout:
+            rostrum = _g2(absx, ny, 0.0, -0.22, 0.22 + bridge_w * 0.05, 0.17) * F
+            z += rostrum * (0.11 + (snout + 1.0) * 0.085)
+
+        # Nasal tip
+        tip_sx = 0.064 + tip_w * 0.038 + (0.025 if is_snout else 0.0)
+        tip = _g2(absx, ny, 0.0, tip_y, tip_sx, 0.056) * F
+        z += tip * (0.095 + tip_proj * 0.115 + snout_boost)
+        y += tip * (tip_up * 0.062)
+
+        # Alar nostril wings + crisp alar-facial crease
+        wing_x = 0.082 + nostril_flare * 0.042 + nostril_w * 0.022 + (0.022 if is_snout else 0.0)
+        wing_y = tip_y - 0.014
+        wing = _g2(absx, ny, wing_x, wing_y, 0.042 + nostril_flare * 0.016, 0.038) * F
+        z += wing * (0.048 + (nostril_flare + 1.0) * 0.032)
+        x += sgn * wing * (0.015 + (nostril_flare + 1.0) * 0.022)
+        # Alar-facial groove (sharp crease separating nostril wing from cheek)
+        alar_groove = _g2(absx, ny, wing_x + 0.036, wing_y + 0.005, 0.016, 0.040) * F
+        z -= alar_groove * 0.034
+
+        # Recessed dark nostril cavities + columella septum
+        naris_x = wing_x * 0.72
+        naris_y = tip_y - 0.030 + tip_up * 0.018
+        naris = _g2(absx, ny, naris_x, naris_y, 0.024 + (nostril_w + 1.0) * 0.012, 0.020) * F
+        z -= naris * (0.068 + (olf_pit + 1.0) * 0.048)
+        y += naris * 0.018  # tuck nostril cavity upward under tip
+
+        sept = _g2(absx, ny, 0.0, tip_y - 0.032, 0.020, 0.034) * F
+        z += sept * (0.032 + septum * 0.042)
+        y -= sept * (0.012 + septum * 0.028)
+
+    # Cheek breathing gills (continuous dim 35)
+    if gills > 0.10:
+        gz = _g2(absx, ny, 0.38, -0.18, 0.11, 0.12) * F
+        z -= gz * np.sin(ny * 68.0 + absx * 12.0) * gills * 0.032
+
+    # Nasolabial fold (only when nose or mouth is present, or explicitly positive)
+    if (cats["mouth_type"] != "none" or cats["nose_type"] in ("bridged", "snout")) and nasolabial > -0.2:
+        nl_amt = max(0.0, (nasolabial + 0.25) * 0.8)
+        fold_x = 0.12 + np.maximum(0.0, -0.11 - ny) * 0.34
+        z -= _g2(absx, ny, fold_x, -0.25, 0.022, 0.11) * F * nl_amt * 0.042
+
+    # --- Oral Anatomy (5 categorical bauplans)
+    mtype = cats["mouth_type"]
+    mouth_span = 0.165 + mouth_w * 0.085
+    arch_curve = ((absx / max(0.08, mouth_span)) ** 2) * mouth_slant * 0.065
+    mouth_cy = -0.355 + arch_curve
+    horiz_gate = _smoothstep(mouth_span * 1.18, mouth_span * 0.72, absx) * F
+
+    if mtype == "lipped":
+        # Philtral groove + twin philtral columns + Cupid's bow
+        if ntype in ("bridged", "snout", "slits"):
+            phil_cy = (tip_y - 0.035 + mouth_cy + 0.025) * 0.5
+            phil_groove = _g2(absx, ny, 0.0, phil_cy, 0.024, 0.052) * F
+            phil_cols = _g2(absx, ny, 0.032, phil_cy, 0.012, 0.050) * F
+            p_amt = 0.022 + (philtrum + 1.0) * 0.022
+            z -= phil_groove * p_amt
+            z += phil_cols * (p_amt * 0.55)
+
+        cupid = -0.008 * np.exp(-((absx / 0.028) ** 2)) + 0.006 * np.exp(-(((absx - 0.036) / 0.024) ** 2))
+        ul_y = mouth_cy + 0.022 + cupid
+        ll_y = mouth_cy - 0.028
+
+        ul_profile = np.exp(-0.5 * (((ny - ul_y) / 0.022) ** 2)) * horiz_gate
+        ll_profile = np.exp(-0.5 * (((ny - ll_y) / 0.026) ** 2)) * _smoothstep(mouth_span * 1.05, mouth_span * 0.62, absx) * F
+        # Crisp recessed oral fissure + pinched lip parting crease
+        seam = np.exp(-0.5 * (((ny - mouth_cy) / 0.0085) ** 2)) * _smoothstep(mouth_span * 1.06, mouth_span * 0.82, absx) * F
+        # Oral commissure corner dimples
+        comm = _g2(absx, ny, mouth_span * 0.98, mouth_cy, 0.024, 0.020) * F
+        # Mentolabial sulcus between lower lip and chin
+        mento = _g2(absx, ny, 0.0, mouth_cy - 0.072, mouth_span * 0.65, 0.022) * F
+
+        z += ul_profile * (0.048 + (upper_lip + 1.0) * 0.038)
+        z += ll_profile * (0.052 + (lower_lip + 1.0) * 0.042)
+        z -= seam * 0.095
+        z -= comm * 0.038
+        z -= mento * 0.028
+
+    elif mtype == "slit":
+        # Taut lipless dermal fissure with subtle muscular rim
+        seam = np.exp(-0.5 * (((ny - mouth_cy) / 0.009) ** 2)) * horiz_gate
+        rim = np.exp(-0.5 * (((np.abs(ny - mouth_cy) - 0.016) / 0.010) ** 2)) * horiz_gate
+        z -= seam * 0.075
+        z += rim * 0.014
+
+    elif mtype == "mandible":
+        # Deep central oral cavity flanked by raised mandibular sockets
+        cav = _g2(absx, ny, 0.0, -0.37, 0.075 + max(0.0, mouth_w) * 0.03, 0.075) * F
+        ridge = _g2(absx, ny, 0.12 + max(0.0, mouth_w) * 0.03, -0.37, 0.045, 0.085) * F
+        z -= cav * 0.135
+        z += ridge * 0.048
+
+    elif mtype == "orifice":
+        # Circular/pleated cephalopod-style muscular oral ring
+        rad_r = 0.058 + (mouth_w + 1.0) * 0.025
+        d_or = np.hypot(absx / rad_r, (ny + 0.36) / (rad_r * 0.92))
+        ang_or = np.arctan2(ny + 0.36, nx)
+        pleats = (0.75 + 0.25 * np.cos(ang_or * 10.0))
+        lip_ring = np.exp(-(((d_or - 1.0) / 0.32) ** 2)) * F * pleats
+        throat = _smoothstep(0.95, 0.20, d_or) * F
+        z += lip_ring * (0.045 + (upper_lip + 1.0) * 0.028)
+        z -= throat * 0.125
+
+    return x, y, z
+
+
+def _carve_sockets_and_place_eyes(v: np.ndarray, cats: dict[str, str], nx, ny, nz, x, y, z):
+    """Carve orbital cavities & eyelids directly relative to the actual midface surface, and return exact eye anchors."""
+    specs = eye_specs(v, cats)
+    if not specs:
+        return x, y, z, []
+
+    front = np.maximum(0.0, nz)
+    F = front * _smoothstep(0.08, 0.28, front)
+    etype = cats["eye_type"]
+    orb_depth = v[17]
+    protrusion = v[28]
+
+    placed = []
+    for sp in specs:
+        enx, eny = sp["nx"], sp["ny"]
+        enz = float(np.sqrt(max(0.06, 1.0 - enx * enx - eny * eny)))
+        # Sample exact pre-socket facial surface depth at this eye's center
+        near = (np.abs(nx - enx) < 0.032) & (np.abs(ny - eny) < 0.032) & (nz > 0.0)
+        if np.any(near):
+            w_near = np.exp(-(((nx[near] - enx) / 0.016) ** 2 + ((ny[near] - eny) / 0.016) ** 2))
+            w_near /= w_near.sum() + 1e-12
+            sx = float((x[near] * w_near).sum())
+            sy = float((y[near] * w_near).sum())
+            sz = float((z[near] * w_near).sum())
+        else:
+            p0 = _eval_surface_point(v, cats, enx, eny, enz)
+            sx, sy, sz = float(p0[0]), float(p0[1]), float(p0[2])
+
+        R = 0.106 * sp["scale"]
+        ang = sp["slant"] * 0.34
+        ca, sa = np.cos(ang), np.sin(ang)
+        # Measure offset in actual 3D facial coordinates (x - sx, y - sy) so eyeballs & sockets never drift under head scaling
+        dx = x - sx
+        dy = y - sy
+        u = dx * ca + dy * sa
+        w = -dx * sa + dy * ca
+
+        rx = R * 1.14
+        ry = R * 0.86
+        r_ell = np.hypot(u / rx, w / ry)
+
+        if etype == "lidded":
+            sock = np.exp(-0.5 * (r_ell ** 2)) * F
+            sock_depth = R * (0.52 + (orb_depth + 1.0) * 0.16)
+
+            norm_u = np.clip(u / (rx * 0.96), -1.0, 1.0)
+            open_half_h = ry * 0.58 * np.maximum(0.0, 1.0 - norm_u ** 2) ** 0.70
+            lid_band = np.exp(-(((np.abs(w) - open_half_h * 1.08) / (ry * 0.25)) ** 2)) * _smoothstep(1.18, 0.65, np.abs(norm_u)) * F
+            tarsal_crease = np.exp(-(((w - (open_half_h * 1.08 + ry * 0.35)) / (ry * 0.11)) ** 2)) * _smoothstep(1.12, 0.55, np.abs(norm_u)) * F
+
+            z = z - sock * sock_depth + lid_band * (R * 0.32) - tarsal_crease * (R * 0.16)
+            eye_cz = sz - sock_depth - R * (0.28 - protrusion * 0.16)
+            placed.append(dict(
+                **sp,
+                pos=(sx, sy, eye_cz),
+                rot=(0.0, np.sign(enx) * 0.16 if abs(enx) > 0.02 else 0.0, ang),
+                radii=(R * 1.12, R * 0.92, R * 1.05),
+                ap_rx=rx * 0.90,
+                ap_ry=ry * 0.55,
+            ))
+
+        elif etype == "lidless":
+            rx_l, ry_l = R * 1.12, R * 1.00
+            r_l = np.hypot(u / rx_l, w / ry_l)
+            collar = np.exp(-(((r_l - 1.05) / 0.18) ** 2)) * F
+            pit = _smoothstep(1.04, 0.55, r_l) * F
+            pit_depth = R * (0.56 + (orb_depth + 1.0) * 0.14)
+            z = z + collar * (R * 0.18) - pit * pit_depth
+
+            eye_cz = sz - pit_depth * 0.52 - R * (0.20 - protrusion * 0.16)
+            placed.append(dict(
+                **sp,
+                pos=(sx, sy, eye_cz),
+                rot=(0.0, np.sign(enx) * 0.18 if abs(enx) > 0.02 else 0.0, ang),
+                radii=(R * 1.14, R * 1.02, R * 1.08),
+                ap_rx=rx_l * 0.92,
+                ap_ry=ry_l * 0.92,
+            ))
+
+        elif etype == "compound":
+            rx_c, ry_c = R * 1.22, R * 1.00
+            r_c = np.hypot(u / rx_c, w / ry_c)
+            sclerite = np.exp(-(((r_c - 1.04) / 0.16) ** 2)) * F
+            seat = _smoothstep(1.02, 0.52, r_c) * F
+            z = z + sclerite * (R * 0.22) - seat * (R * 0.42)
+
+            eye_cz = sz - R * (0.18 - protrusion * 0.15)
+            placed.append(dict(
+                **sp,
+                pos=(sx, sy, eye_cz),
+                rot=(-0.04, np.sign(enx) * 0.22 if abs(enx) > 0.02 else 0.0, ang),
+                radii=(R * 1.24, R * 1.02, R * 1.14),
+                ap_rx=rx_c * 0.94,
+                ap_ry=ry_c * 0.92,
+            ))
+
+        else:  # "slit_pit"
+            rx_s, ry_s = R * 1.14, max(0.022, R * 0.46)
+            r_s = np.hypot(u / rx_s, w / ry_s)
+            rim_s = np.exp(-(((r_s - 1.14) / 0.24) ** 2)) * F
+            fissure = _smoothstep(1.08, 0.35, r_s) * F
+            f_depth = R * (0.64 + (orb_depth + 1.0) * 0.14)
+            z = z + rim_s * (R * 0.15) - fissure * f_depth
+
+            eye_cz = sz - f_depth * 0.55 - R * (0.10 - protrusion * 0.10)
+            placed.append(dict(
+                **sp,
+                pos=(sx, sy, eye_cz),
+                rot=(0.0, np.sign(enx) * 0.16 if abs(enx) > 0.02 else 0.0, ang),
+                radii=(R * 1.12, max(0.024, R * 0.48), R * 0.74),
+                ap_rx=rx_s * 0.90,
+                ap_ry=ry_s * 0.94,
+            ))
+
+    # Final multi-eye aperture clearance pass: guarantees adjacent eyes (e.g. hex/quad) never push skin over a neighbor cornea
+    for pe in placed:
+        psx, psy, pcz = pe["pos"]
+        ang = pe["rot"][2]
+        ca, sa = np.cos(ang), np.sin(ang)
+        dx, dy = x - psx, y - psy
+        u = dx * ca + dy * sa
+        w = -dx * sa + dy * ca
+        r_ap = np.hypot(u / pe["ap_rx"], w / pe["ap_ry"])
+        inside = _smoothstep(1.0, 0.45, r_ap) * (nz > 0.0)
+        front_dome_z = pcz + pe["radii"][2]
+        clear_z = front_dome_z - pe["radii"][2] * (0.46 * inside)
+        z = np.where(inside > 0.02, np.minimum(z, clear_z), z)
+
+    return x, y, z, placed
+
+
+def build_head_and_eyes(v: np.ndarray, cats: dict[str, str] | None = None, ws: int = 224, hs: int = 168) -> list[Part]:
+    cats = normalize_cats(cats, v)
+    n, loop_uvs, faces = _uv_sphere(ws, hs, foveated=True)
+    nx, ny, nz = n[:, 0].copy(), n[:, 1].copy(), n[:, 2].copy()
+
+    x, y, z = _deform_cranium_and_bust(v, cats, nx, ny, nz)
+    x, y, z = _sculpt_mid_and_lower_face(v, cats, nx, ny, nz, x, y, z)
+    x, y, z, placed_eyes = _carve_sockets_and_place_eyes(v, cats, nx, ny, nz, x, y, z)
+
+    head_part = Part("head", np.stack([x, y, z], -1), faces, None, "skin", loop_uvs=loop_uvs, closed=True)
+    eye_parts = _build_eye_parts(placed_eyes, cats["eye_type"])
+    return [head_part, *eye_parts]
+
+
+def build_head(v: np.ndarray, cats: dict[str, str] | None = None, ws: int = 224, hs: int = 168) -> Part:
+    return build_head_and_eyes(v, cats=cats, ws=ws, hs=hs)[0]
 
 
 # ---------------------------------------------------------------- transforms
@@ -250,7 +678,7 @@ def _euler_xyz(rx, ry, rz):
     Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
     Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
     Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
-    return Rx @ Ry @ Rz  # three.js 'XYZ' order
+    return Rx @ Ry @ Rz
 
 
 def _xform(verts, pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1)):
@@ -258,104 +686,153 @@ def _xform(verts, pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1)):
 
 
 # ---------------------------------------------------------------- eyes
-@lru_cache(maxsize=1)
-def _eye_mesh():
-    n, _, faces = _uv_sphere(48, 36)
-    # planar front projection so the iris faces +z (the browser version's iris pointed sideways)
+@lru_cache(maxsize=2)
+def _eye_unit_mesh(corneal_bulge: bool = True):
+    """Unit-radius eye mesh with convex corneal dome in front (+z) for realistic specular catchlights."""
+    n, _, faces = _uv_sphere(56, 42, foveated=False)
+    verts = n.copy()
+    if corneal_bulge:
+        # Subtle anatomical corneal dome bulge over anterior pole (r_xy < 0.52, z > 0)
+        r_xy = np.hypot(verts[:, 0], verts[:, 1])
+        dome = np.where(verts[:, 2] > 0, np.clip(1.0 - (r_xy / 0.54) ** 2, 0.0, 1.0) ** 1.6, 0.0)
+        verts[:, 2] += dome * 0.085
+    # Planar front UV projection facing +z
     uv = np.where(n[:, 2:3] > 0, 0.5 + n[:, :2] * 0.5, 0.02)
     loop_uv = np.concatenate([uv[list(f)] for f in faces])
-    return n * 0.11, loop_uv, faces
+    return verts, loop_uv, faces
 
 
-def build_eyes(v) -> list[Part]:
-    eye_x, eye_y, sec_active = eye_layout(v)
-    eye_size, orb_depth, eye_slant, tert = v[15], v[17], v[18], v[20]
-    base, uv, faces = _eye_mesh()
+def _build_eye_parts(placed_eyes: list[dict], eye_type: str) -> list[Part]:
+    if not placed_eyes:
+        return []
+    base, uv, faces = _eye_unit_mesh(corneal_bulge=(eye_type in ("lidded", "lidless")))
     parts = []
-    s = 0.92 + eye_size * 0.45
-    ez = 0.67 + v[28] * 0.07 - orb_depth * 0.04
-    for i, side in enumerate((-1, 1)):
-        parts.append(Part(f"eye_primary_{i}", _xform(base, (side * eye_x * 0.82, eye_y * 1.05, ez),
-                                                     (0, side * 0.16, side * eye_slant * 0.35),
-                                                     (s * 1.15, s * 0.85, s)), faces, None, "eye", loop_uvs=uv, closed=True))
-    if sec_active > 0.12:
-        ss = s * 0.78 * min(1.0, sec_active * 1.2)
-        for i, side in enumerate((-1, 1)):
-            parts.append(Part(f"eye_secondary_{i}", _xform(base, (side * eye_x * 0.88, (eye_y + 0.18) * 1.05, ez - 0.04),
-                                                           (-0.08, side * 0.18, side * eye_slant * 0.3),
-                                                           (ss * 1.15, ss * 0.8, ss)), faces, None, "eye", loop_uvs=uv, closed=True))
-    if tert > 0.3:
-        ts = (tert - 0.25) * 0.85
-        parts.append(Part("eye_tertiary", _xform(base, (0, 0.36, 0.72), (0, 0, 0), (ts * 1.1, ts * 0.75, ts)),
-                          faces, None, "eye", loop_uvs=uv, closed=True))
+    for sp in placed_eyes:
+        parts.append(Part(
+            sp["name"],
+            _xform(base, sp["pos"], sp["rot"], sp["radii"]),
+            faces,
+            None,
+            "eye",
+            loop_uvs=uv,
+            closed=True,
+        ))
     return parts
 
 
-# ---------------------------------------------------------------- ears
-def _quad_bezier(p0, p1, p2, n=16):
+def build_eyes(v: np.ndarray, cats: dict[str, str] | None = None) -> list[Part]:
+    return build_head_and_eyes(v, cats=cats)[1:]
+
+
+# ---------------------------------------------------------------- ears (pinna & frill)
+def _quad_bezier(p0, p1, p2, n=18):
     t = np.linspace(0, 1, n, endpoint=False)[:, None]
     return (1 - t) ** 2 * p0 + 2 * (1 - t) * t * p1 + t ** 2 * p2
 
 
-def build_ears(v) -> list[Part]:
-    ear_size = (v[60] + 0.75) * 0.6
-    if ear_size <= 0.08:
+def build_ears(v: np.ndarray, cats: dict[str, str] | None = None) -> list[Part]:
+    cats = normalize_cats(cats, v)
+    etype = cats["ear_type"]
+    if etype in ("none", "tympanic"):
         return []
+
+    ear_size = max(0.14, (v[60] + 0.85) * 0.62)
     point = max(0.0, (v[61] + 0.3) * 0.9)
-    flare, height = v[62], v[63] * 0.12
-    lobe = 0.09 + (v[64] + 1) * 0.06
-    frill = max(0.0, v[65])
+    flare, height = v[62], v[63] * 0.11
+    lobe = 0.085 + (v[64] + 1) * 0.055
+    frill = max(0.38 if etype == "frill" else 0.0, (v[65] + 0.2) * 0.85 if etype == "frill" else max(0.0, v[65] * 0.4))
     taper = (v[71] + 1) * 0.5
-    s = 0.16 + ear_size * 0.22
-    wm = 1.15 - taper * 0.42
+    s = 0.15 + ear_size * 0.21
+    wm = (1.22 if etype == "frill" else 1.12) - taper * 0.36
+
     parts = []
     for i, side in enumerate((-1, 1)):
         P = lambda a, b: np.array([side * a, b])
-        p0 = P(0, -lobe)
-        p1 = P(s * (0.58 + frill * 0.5) * wm, -s * 0.1)
-        p2 = P(s * (0.52 + point * 0.75 + frill * 0.85 + taper * 0.28), s * (0.78 + point * 0.55 + frill * 0.35 + taper * 0.22))
-        p3 = P(0, s * 0.48)
+        p0 = P(0.0, -lobe)
+        p1 = P(s * (0.58 + frill * 0.62) * wm, -s * 0.08)
+        p2 = P(s * (0.52 + point * 0.75 + frill * 0.92 + taper * 0.25), s * (0.76 + point * 0.55 + frill * 0.38 + taper * 0.20))
+        p3 = P(0.0, s * 0.46)
         outline = np.concatenate([
-            _quad_bezier(p0, P(s * 0.45 * wm, -lobe * 1.2), p1),
-            _quad_bezier(p1, P(s * (0.82 + frill * 0.6) * wm, s * 0.35), p2),
-            _quad_bezier(p2, P(s * 0.32 * wm, s * (0.85 + point * 0.15)), p3),
-            _quad_bezier(p3, (p3 + p0) / 2, p0),
+            _quad_bezier(p0, P(s * 0.45 * wm, -lobe * 1.18), p1),
+            _quad_bezier(p1, P(s * (0.84 + frill * 0.65) * wm, s * 0.34), p2),
+            _quad_bezier(p2, P(s * 0.32 * wm, s * (0.84 + point * 0.16)), p3),
+            _quad_bezier(p3, (p3 + p0) * 0.5, p0),
         ])
-        c = np.array([side * s * 0.26, s * 0.12])
-        K, M = 7, len(outline)
-        rings = [c + (outline - c) * (k / K) for k in range(1, K + 1)]
-        grid = np.concatenate([[c], *rings])                      # (1 + K*M, 2)
-        rr = np.concatenate([[0.0], *[np.full(M, k / K) for k in range(1, K + 1)]])
-        # front surface: cupped concha + outward-curled helix rim
-        thick = max(0.014, 0.036 - taper * 0.016)
-        zf = thick - 0.05 * s * np.sin(np.pi * np.clip(rr, 0, 1)) ** 1.5 + 0.06 * s * np.clip(rr - 0.8, 0, None) / 0.2
-        zb = np.zeros_like(rr) - 0.012 * rr
-        verts = np.concatenate([np.c_[grid, zf], np.c_[grid, zb]])
-        nf = len(grid)
+        if etype == "frill":
+            # Scalloped webbed membrane edge + radial fin-rays
+            ang_o = np.linspace(0, 2 * np.pi, len(outline), endpoint=False)
+            scallop = 1.0 + 0.055 * np.sin(ang_o * 7.0)
+            outline = outline * scallop[:, None]
+
+        c = np.array([side * s * 0.24, s * 0.12])
+        # Closed smooth cross-section around rim (eliminates sharp 90-deg cliff shadow-terminator artifacts)
+        K = 9
+        M = len(outline)
+        # Parameterize full wrap from front center -> outer rounded helix -> back center
+        u_ring = np.linspace(0.0, 1.0, 2 * K, endpoint=False)  # 0: front center, 0.5: outer rim, -> 1: back center
+        verts_list = [np.array([[c[0], c[1], 0.022]])]  # front center pole (idx 0)
+        uv_list = [np.array([[0.74 if side > 0 else 0.26, 0.52]])]
+
+        thick = max(0.016, (0.020 if etype == "frill" else 0.036) - taper * 0.012)
+        ang_m = np.arctan2(outline[:, 1] - c[1], (outline[:, 0] - c[0]) * side)
+
+        for ir in range(1, 2 * K):
+            tau = ir / (2.0 * K)  # 0..1
+            # Radial position from center c to outline: peaks smoothly at tau = 0.5
+            rr = np.sin(np.pi * tau) ** 0.82
+            xy = c[None, :] + (outline - c[None, :]) * rr
+            side_sign = np.cos(np.pi * tau)  # +1 on front sheet, 0 right on rounded rim, -1 on back sheet
+            if etype == "pinna":
+                # Concha bowl concavity + antihelix fold + curled helix rim on front surface
+                concha = -0.045 * s * np.exp(-(((rr - 0.36) / 0.22) ** 2)) * max(0.0, side_sign)
+                antihelix = 0.024 * s * np.exp(-(((rr - 0.66) / 0.12) ** 2)) * max(0.0, side_sign)
+                helix_curl = 0.042 * s * np.exp(-(((tau - 0.44) / 0.10) ** 2))
+                zz = side_sign * thick * (0.45 + 0.55 * np.sqrt(max(0.05, 1.0 - (rr * 0.85) ** 2))) + concha + antihelix + helix_curl
+                zz = np.full(M, zz)
+            else:
+                # Webbed aquatic fin with 5 radial cartilaginous fin-rays
+                rays = 0.020 * s * (np.cos(ang_m * 5.0) ** 4) * rr * side_sign
+                zz = side_sign * thick * (1.0 - 0.55 * rr) + rays
+            verts_list.append(np.c_[xy, zz])
+            # Clean lateral head skin UVs away from facial features and posterior seam
+            u_base = 0.74 if side > 0 else 0.26
+            uv_ring = np.c_[u_base + (xy[:, 0] - c[0]) * 0.08, 0.52 + (xy[:, 1] - c[1]) * 0.08]
+            uv_list.append(uv_ring)
+
+        back_pole_idx = 1 + (2 * K - 1) * M
+        verts_list[0][0, 2] = float(verts_list[1][:, 2].mean())
+        verts_list.append(np.array([[c[0], c[1], float(verts_list[-1][:, 2].mean())]]))
+        uv_list.append(np.array([[0.74 if side > 0 else 0.26, 0.52]]))
+
+        verts = np.vstack(verts_list)
+        uv = np.vstack(uv_list)
         faces = []
-        idx = lambda k, m: 0 if k == 0 else 1 + (k - 1) * M + (m % M)
+        ring_idx = lambda r, m: 1 + (r - 1) * M + (m % M)
+
         for m in range(M):
-            a, b = idx(1, m), idx(1, m + 1)
+            a, b = ring_idx(1, m), ring_idx(1, m + 1)
             faces.append((0, a, b) if side > 0 else (0, b, a))
-            faces.append((nf, nf + b, nf + a) if side > 0 else (nf, nf + a, nf + b))
-        for k in range(1, K):
+        for r in range(1, 2 * K - 1):
             for m in range(M):
-                a, b, cc, d = idx(k, m), idx(k, m + 1), idx(k + 1, m + 1), idx(k + 1, m)
-                faces.append((a, d, cc, b) if side < 0 else (a, b, cc, d))
-                faces.append((nf + a, nf + b, nf + cc, nf + d) if side < 0 else (nf + a, nf + d, nf + cc, nf + b))
-        for m in range(M):  # rim wall
-            a, b = idx(K, m), idx(K, m + 1)
-            faces.append((a, b, nf + b, nf + a) if side < 0 else (a, nf + a, nf + b, b))
-        head_half_w = 0.72 + v[3] * 0.11
-        verts = _xform(verts, (side * head_half_w, 0.02 + height, -0.05),
-                       (0, side * (-0.52 + flare * 0.36), side * (0.08 + point * 0.08)))
-        # borrow skin from the side of the head in the texture atlas (u=0 / 0.5 are the head's sides)
-        uv = np.c_[(0.5 if side > 0 else 0.0) + (grid[:, 0] - c[0]) * 0.15, 0.55 + (grid[:, 1] - c[1]) * 0.15]
-        parts.append(Part(f"ear_{i}", verts, faces, np.vstack([uv, uv]), "skin"))
+                a, b = ring_idx(r, m), ring_idx(r, m + 1)
+                cc, d = ring_idx(r + 1, m + 1), ring_idx(r + 1, m)
+                faces.append((a, b, cc, d) if side > 0 else (a, d, cc, b))
+        for m in range(M):
+            a, b = ring_idx(2 * K - 1, m), ring_idx(2 * K - 1, m + 1)
+            faces.append((a, back_pole_idx, b) if side > 0 else (a, b, back_pole_idx))
+
+        anchor = _eval_surface_point(v, cats, side * 0.98, 0.02 + height, -0.06)
+        anchor[0] -= side * 0.045  # seat root snugly inside temporal skull
+        verts = _xform(
+            verts,
+            anchor,
+            (0.0, side * (-0.50 + flare * 0.36), side * (0.08 + point * 0.08)),
+        )
+        parts.append(Part(f"ear_{i}", verts, faces, uv, "skin", closed=True))
     return parts
 
 
-# ---------------------------------------------------------------- tubes
+# ---------------------------------------------------------------- tubes & appendages
 def _catmull_rom(pts, n=200):
     """Centripetal Catmull-Rom through pts, resampled uniformly by arc length."""
     P = np.asarray(pts, float)
@@ -384,20 +861,21 @@ def _catmull_rom(pts, n=200):
 def _tube(pts, radius, taper_pow, rings=40, radial=16, ridges=0.0, name="tube", material="horn"):
     C = _catmull_rom(pts, rings + 1)
     T = np.gradient(C, axis=0)
-    T /= np.linalg.norm(T, axis=1, keepdims=True)
-    # parallel-transport frames
+    T /= np.linalg.norm(T, axis=1, keepdims=True) + 1e-12
     ref = np.array([0, 0, 1.0]) if abs(T[0, 2]) < 0.9 else np.array([1.0, 0, 0])
     N = [np.cross(T[0], ref)]
-    N[0] /= np.linalg.norm(N[0])
+    N[0] /= np.linalg.norm(N[0]) + 1e-12
     for i in range(1, len(C)):
         nn = N[-1] - T[i] * np.dot(N[-1], T[i])
         N.append(nn / (np.linalg.norm(nn) + 1e-12))
     N = np.array(N)
     B = np.cross(T, N)
     t = np.linspace(0, 1, len(C))
-    r = radius * np.maximum(0.04, (1 - t) ** taper_pow)
-    if ridges > 0:  # keratin growth rings, fading toward the tip
-        r = r * (1 + ridges * 0.09 * np.sin(t * 46.0) ** 8 * (1 - t))
+    # Subtle organic root collar flare where appendage emerges from skull/dermis
+    collar = 1.0 + 0.22 * np.exp(-((t / 0.08) ** 2))
+    r = radius * collar * np.maximum(0.035, (1 - t) ** taper_pow)
+    if ridges > 0:
+        r = r * (1 + ridges * 0.085 * np.sin(t * 46.0) ** 8 * (1 - t))
     a = np.linspace(0, 2 * np.pi, radial, endpoint=False)
     ring = (np.cos(a)[None, :, None] * N[:, None, :] + np.sin(a)[None, :, None] * B[:, None, :]) * r[:, None, None]
     verts = (C[:, None, :] + ring).reshape(-1, 3)
@@ -407,51 +885,171 @@ def _tube(pts, radius, taper_pow, rings=40, radial=16, ridges=0.0, name="tube", 
             a0, a1 = i * radial + j, i * radial + (j + 1) % radial
             faces.append((a0, a0 + radial, a1 + radial, a1))
     tip = len(verts)
-    verts = np.vstack([verts, C[-1] + T[-1] * radius * 0.02])
+    base_cap = len(verts) + 1
+    verts = np.vstack([
+        verts,
+        C[-1] + T[-1] * radius * 0.02,
+        C[0] - T[0] * radius * 0.02,
+    ])
     base = (len(C) - 1) * radial
     for j in range(radial):
         faces.append((base + j, tip, base + (j + 1) % radial))
-    uv = np.stack([np.tile(np.arange(radial) / radial, len(C)), np.repeat(t, radial)], -1)
-    uv = np.vstack([uv, [[0, 1]]])
-    return Part(name, verts, faces, uv, material)
+        faces.append((j, (j + 1) % radial, base_cap))
+
+    if material == "skin_tube":
+        u_t = 0.20 + 0.08 * (np.tile(np.arange(radial) / radial, len(C)))
+        v_t = 0.22 + 0.18 * np.repeat(t, radial)
+        uv = np.vstack([np.stack([u_t, v_t], -1), [[0.24, 0.40]], [[0.24, 0.22]]])
+    else:
+        uv = np.stack([np.tile(np.arange(radial) / radial, len(C)), np.repeat(t, radial)], -1)
+        uv = np.vstack([uv, [[0.5, 1.0]], [[0.5, 0.0]]])
+    return Part(name, verts, faces, uv, material, closed=True)
 
 
-def build_appendages(v) -> list[Part]:
+def _anchored_root(v: np.ndarray, cats: dict[str, str], dx: float, dy: float, dz: float, inset: float = 0.04) -> np.ndarray:
+    p = _eval_surface_point(v, cats, dx, dy, dz)
+    u = p / (np.linalg.norm(p) + 1e-12)
+    return p - u * inset
+
+
+def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None) -> list[Part]:
+    cats = normalize_cats(cats, v)
     parts = []
-    horn, curve = v[66], v[67]
-    if horn > 0.12:
-        L = 0.35 + horn * 0.75
+    horn_sz = max(0.15, (v[66] + 1.0) * 0.5)
+    curve = v[67]
+    htype = cats["horn_type"]
+
+    # 1. Cranial Armament (5 categorical types)
+    if htype == "swept":
+        L = 0.32 + horn_sz * 0.72
         for i, side in enumerate((-1, 1)):
-            pts = [(side * 0.34, 0.56, 0.16),
-                   (side * (0.48 + L * 0.22), 0.78 + L * 0.25, 0.05 - curve * 0.28),
-                   (side * (0.55 + L * 0.35 - curve * 0.15), 0.92 + L * 0.52, -0.18 - curve * 0.45)]
-            parts.append(_tube(pts, 0.078, 0.85, 48, 18, ridges=1.0, name=f"horn_{i}"))
-    if v[68] > 0.15:
-        L = 0.14 + v[68] * 0.32
+            r0 = _anchored_root(v, cats, side * 0.42, 0.62, 0.18, inset=0.045)
+            pts = [
+                r0,
+                r0 + np.array([side * (0.14 + L * 0.22), 0.22 + L * 0.26, -0.08 - curve * 0.26]),
+                r0 + np.array([side * (0.20 + L * 0.34 - curve * 0.14), 0.38 + L * 0.54, -0.32 - curve * 0.44]),
+            ]
+            parts.append(_tube(pts, 0.074 + horn_sz * 0.018, 0.86, 48, 18, ridges=1.0, name=f"horn_{i}"))
+    elif htype == "ram":
+        L = 0.44 + horn_sz * 0.62
         for i, side in enumerate((-1, 1)):
-            pts = [(side * 0.30, 0.30, 0.62), (side * (0.36 + L * 0.22), 0.38 + L * 0.22, 0.72 + L * 0.25),
-                   (side * (0.42 + L * 0.35), 0.48 + L * 0.42, 0.66 + L * 0.12)]
-            parts.append(_tube(pts, 0.036, 0.9, 24, 12, ridges=0.6, name=f"brow_horn_{i}"))
-    if v[72] > 0.15:
-        for k in range(3 if v[72] > 0.55 else 2):
+            r0 = _anchored_root(v, cats, side * 0.56, 0.48, 0.08, inset=0.095)
+            u_out = r0 / (np.linalg.norm(r0) + 1e-12)
+            pts = [
+                r0,
+                r0 + u_out * 0.11 + np.array([side * (0.14 * L), 0.16 * L, -0.08 * L]),
+                r0 + u_out * 0.14 + np.array([side * (0.32 * L), -0.06 * L, -0.28 * L]),
+                r0 + u_out * 0.12 + np.array([side * (0.30 * L), -0.32 * L, -0.02 * L]),
+                r0 + u_out * 0.10 + np.array([side * (0.22 * L), -0.24 * L, 0.26 * L + curve * 0.12]),
+            ]
+            parts.append(_tube(pts, 0.080 + horn_sz * 0.02, 0.78, 56, 18, ridges=1.2, name=f"horn_ram_{i}"))
+    elif htype == "crown":
+        L = 0.16 + horn_sz * 0.28
+        angles = (-0.85, -0.52, -0.20, 0.20, 0.52, 0.85)
+        for k, ang in enumerate(angles):
+            dx = np.sin(ang) * 0.58
+            dy = 0.68 - abs(ang) * 0.16
+            dz = 0.24 - abs(ang) * 0.28
+            r0 = _anchored_root(v, cats, dx, dy, dz, inset=0.035)
+            u_out = r0 / (np.linalg.norm(r0) + 1e-12)
+            lk = L * (1.08 - 0.22 * abs(ang))
+            pts = [
+                r0,
+                r0 + u_out * (lk * 0.55) + np.array([0.0, lk * 0.20, -curve * 0.06]),
+                r0 + u_out * lk + np.array([0.0, lk * 0.38, -0.08 - curve * 0.14]),
+            ]
+            parts.append(_tube(pts, 0.036, 0.92, 24, 14, ridges=0.7, name=f"horn_crown_{k}"))
+    elif htype == "central":
+        L = 0.30 + horn_sz * 0.62
+        r0 = _anchored_root(v, cats, 0.0, 0.56, 0.52, inset=0.045)
+        pts = [
+            r0,
+            r0 + np.array([0.0, 0.20 + L * 0.28, 0.18 + L * 0.22 - curve * 0.16]),
+            r0 + np.array([0.0, 0.44 + L * 0.56, 0.12 + L * 0.10 - curve * 0.36]),
+        ]
+        parts.append(_tube(pts, 0.072 + horn_sz * 0.018, 0.88, 44, 18, ridges=1.0, name="horn_central"))
+
+    # Optional secondary supraorbital brow horns when horn_type != "none" and v[68] > 0.20
+    if htype != "none" and v[68] > 0.20:
+        L = 0.12 + v[68] * 0.26
+        for i, side in enumerate((-1, 1)):
+            r0 = _anchored_root(v, cats, side * 0.34, 0.30, 0.68, inset=0.03)
+            pts = [
+                r0,
+                r0 + np.array([side * L * 0.25, L * 0.25, L * 0.32]),
+                r0 + np.array([side * L * 0.42, L * 0.48, L * 0.20]),
+            ]
+            parts.append(_tube(pts, 0.032, 0.92, 22, 12, ridges=0.6, name=f"brow_horn_{i}"))
+
+    # 2. Articulated Lateral Mandibles when mouth_type == "mandible"
+    if cats["mouth_type"] == "mandible":
+        m_spread = 0.03 + max(-0.015, v[47] * 0.03)
+        m_len = 0.22 + (v[48] + 1.0) * 0.06
+        m_mat = "horn" if cats["integument"] in ("carapace", "scales") else "skin_tube"
+        for i, side in enumerate((-1, 1)):
+            r0 = _anchored_root(v, cats, side * 0.25, -0.33, 0.72, inset=0.045)
+            pts = [
+                r0,
+                r0 + np.array([side * 0.045, -0.035, m_len * 0.45]),
+                r0 + np.array([side * 0.015, -0.075, m_len * 0.78]),
+                r0 + np.array([-side * (0.055 - m_spread), -0.090, m_len * 0.88]),
+            ]
+            parts.append(_tube(pts, 0.052, 0.78, 28, 16, ridges=0.55, name=f"mandible_{i}", material=m_mat))
+
+    # 3. Sensory Appendages / Tendrils (4 categorical types)
+    ttype = cats["tendril_type"]
+    t_dens = (v[69] + 1.0) * 0.5
+    t_len = 0.28 + (v[70] + 1.0) * 0.30
+
+    if ttype == "jaw":
+        pairs = 2 if t_dens > 0.58 else 1
+        for p in range(pairs):
             for i, side in enumerate((-1, 1)):
-                L = 0.12 + v[72] * 0.22 * (1 - k * 0.18)
-                y0, z0 = -0.04 - k * 0.11, 0.44 - k * 0.10
-                pts = [(side * 0.52, y0, z0), (side * (0.64 + L * 0.55), y0 - 0.03, z0 - L * 0.35),
-                       (side * (0.70 + L * 0.95), y0 - 0.07, z0 - L * 0.75)]
-                parts.append(_tube(pts, 0.026, 0.95, 16, 10, name=f"cheek_spine_{k}_{i}"))
-    if v[69] > 0.05:
-        L = 0.35 + (v[70] + 1) * 0.32
-        for p in range(2 if v[69] > 0.55 else 1):
+                r0 = _anchored_root(v, cats, side * 0.48, -0.24 - p * 0.13, 0.34 - p * 0.08, inset=0.03)
+                pts = [
+                    r0,
+                    r0 + np.array([side * (0.10 + p * 0.04), -t_len * 0.36, 0.04]),
+                    r0 + np.array([side * (0.14 + p * 0.06), -t_len * 0.76, -0.06]),
+                    r0 + np.array([side * (0.08 + p * 0.08), -t_len * 1.08, -0.01]),
+                ]
+                parts.append(_tube(pts, 0.032, 0.90, 38, 14, name=f"tendril_jaw_{p}_{i}", material="skin_tube"))
+
+    elif ttype == "oral":
+        # Cephalopod perioral tentacles draping around lower face
+        n_pairs = 3 if t_dens > 0.55 else 2
+        for p in range(n_pairs):
+            frac = p / max(1, n_pairs - 1)
             for i, side in enumerate((-1, 1)):
-                y0, z0 = -0.22 - p * 0.14, 0.24 - p * 0.08
-                pts = [(side * 0.46, y0, z0), (side * (0.66 + p * 0.06), y0 - L * 0.38, z0 + 0.05),
-                       (side * (0.72 + p * 0.08), y0 - L * 0.78, z0 - 0.08),
-                       (side * (0.64 + p * 0.12), y0 - L * 1.05, z0 - 0.02)]
-                parts.append(_tube(pts, 0.034, 0.92, 40, 12, name=f"tendril_{p}_{i}", material="skin_tube"))
+                dx = side * (0.10 + frac * 0.22)
+                dy = -0.32 - frac * 0.06
+                r0 = _anchored_root(v, cats, dx, dy, 0.78, inset=0.03)
+                curl = (0.06 if p % 2 == 0 else -0.04)
+                pts = [
+                    r0,
+                    r0 + np.array([side * (0.04 + frac * 0.08), -t_len * 0.32, 0.06]),
+                    r0 + np.array([side * (0.08 + frac * 0.12), -t_len * 0.70, curl]),
+                    r0 + np.array([side * (0.03 + frac * 0.14), -t_len * 1.02, -curl * 0.6]),
+                ]
+                parts.append(_tube(pts, 0.034 - frac * 0.005, 0.86, 40, 14, name=f"tendril_oral_{p}_{i}", material="skin_tube"))
+
+    elif ttype == "cheek":
+        n_sp = 3 if (v[72] > 0.45 or t_dens > 0.6) else 2
+        sp_mat = "horn" if cats["integument"] in ("carapace", "scales") else "skin_tube"
+        for k in range(n_sp):
+            L = (0.14 + max(0.05, (v[72] + 1.0) * 0.12)) * (1.0 - k * 0.16)
+            for i, side in enumerate((-1, 1)):
+                r0 = _anchored_root(v, cats, side * 0.64, -0.04 - k * 0.11, 0.48 - k * 0.10, inset=0.025)
+                pts = [
+                    r0,
+                    r0 + np.array([side * L * 0.55, -0.03, -L * 0.35]),
+                    r0 + np.array([side * L * 0.98, -0.08, -L * 0.78]),
+                ]
+                parts.append(_tube(pts, 0.024, 0.94, 20, 12, name=f"cheek_spine_{k}_{i}", material=sp_mat))
+
     return parts
 
 
-def build_parts(v) -> list[Part]:
+def build_parts(v: np.ndarray, cats: dict[str, str] | None = None) -> list[Part]:
     v = np.asarray(v, dtype=np.float64)
-    return [build_head(v), *build_eyes(v), *build_ears(v), *build_appendages(v)]
+    cats = normalize_cats(cats, v)
+    return [*build_head_and_eyes(v, cats), *build_ears(v, cats), *build_appendages(v, cats)]
