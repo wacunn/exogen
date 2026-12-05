@@ -1,10 +1,12 @@
 # EXO-GEN
 
-Parametric 3D alien head generator with procedural textures, physically based materials, and interactive controls for Blender, the browser, and Python.
+Parametric 3D alien head generator with procedural textures, physically based materials, continuous 10-state expression dynamics, and interactive controls for Blender, the browser, and Python.
 
-![EXO-GEN Walkthrough Preview](docs/exogen_preview.gif)
+| Studio & Latent Overview | Dynamic Expression Movement (Fixed Identity) |
+| :---: | :---: |
+| ![EXO-GEN Walkthrough Preview](docs/exogen_preview.gif) | ![EXO-GEN Dynamic Expression Pulse](docs/exogen_expression_pulse.gif) |
 
-> **Video Walkthrough (60s, 1080p):** [docs/exogen_walkthrough.mp4](docs/exogen_walkthrough.mp4)
+> **Video Walkthrough (70s, 1080p):** [docs/exogen_walkthrough.mp4](docs/exogen_walkthrough.mp4) &bull; **Technical Report (PDF):** [paper/exogen_tech_report.pdf](paper/exogen_tech_report.pdf)
 
 ## How It Works
 
@@ -26,7 +28,7 @@ Each model is defined by:
 
 Given `(vector, cats)`, `exogen` deforms a foveated 3D head mesh, places socket-anchored eyes and appendages, evaluates seamless 3D spherical noise fields (`fBM` and `Worley`) for albedo, 32-bit bump, roughness, and emission maps, and renders the scene with Blender's Cycles or Eevee engine.
 
-![EXO-GEN Sample Gallery](models/gallery_sheet.jpg)
+![EXO-GEN Bauplan Diversity](paper/figures/fig1_bauplan_diversity.jpg)
 
 ## Repository Layout
 
@@ -168,8 +170,6 @@ python scripts/make_dataset.py --out data/train_1m --n 1000000 \
 ## Continuous Expression Displays (10 States)
 
 The expression module (`exogen/expressions.py`) modulates a fixed specimen across 10 non-human ethological states (`flare`, `coil`, `flush`, `pallor`, `gular`, `bristle`, `pinback`, `cant`, `trill`, `clench`) with unipolar intensity `e in [0.0, 1.0]^10` (`0.0` = exact neutral identity, `0.2–0.4` = subtle threshold cues, `1.0` = full display).
-
-![EXO-GEN Dynamic Expression Pulse](docs/exogen_expression_pulse.gif)
 
 ![EXO-GEN 10-State Expression Matrix](docs/exogen_expressions.jpg)
 
