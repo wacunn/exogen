@@ -96,8 +96,18 @@ def _worker_main(task_q, result_q, settings_dict: dict, cpu_threads: int, warmup
         done = []
         err = None
         try:
-            for idx, v, cats, out_path, yaw_deg, pitch_deg, expr_vec in chunk:
-                renderer.render(v, out_path, yaw_deg=yaw_deg, pitch_deg=pitch_deg, cats=cats, expr=expr_vec)
+            for idx, v, cats, out_path, yaw_deg, pitch_deg, roll_deg, expr_vec, light_p, bg_rgb in chunk:
+                renderer.render(
+                    v,
+                    out_path,
+                    yaw_deg=yaw_deg,
+                    pitch_deg=pitch_deg,
+                    roll_deg=roll_deg,
+                    cats=cats,
+                    expr=expr_vec,
+                    lighting=light_p,
+                    background=bg_rgb,
+                )
                 done.append((idx, out_path))
         except Exception as exc:
             err = repr(exc)
@@ -271,8 +281,11 @@ class AlienRenderPool:
         out: str | Path | Sequence[str | Path],
         yaw_deg: float | Sequence[float] | None = None,
         pitch_deg: float | Sequence[float] | None = None,
+        roll_deg: float | Sequence[float] | None = None,
         expressions=None,
         intensity: float = 1.0,
+        lightings: str | Sequence[str | None] | None = None,
+        backgrounds: tuple[float, float, float] | Sequence[tuple[float, float, float] | None] | np.ndarray | None = None,
         prefix: str = "stim",
         chunk_size: int | None = None,
     ) -> Future[list[str]]:
@@ -289,7 +302,17 @@ class AlienRenderPool:
         paths = self._resolve_paths(n, out, prefix)
         yaws = [yaw_deg] * n if (yaw_deg is None or isinstance(yaw_deg, (int, float))) else list(yaw_deg)
         pitches = [pitch_deg] * n if (pitch_deg is None or isinstance(pitch_deg, (int, float))) else list(pitch_deg)
+        rolls = [0.0 if roll_deg is None else float(roll_deg)] * n if (roll_deg is None or isinstance(roll_deg, (int, float))) else [float(r) for r in roll_deg]
         exprs = self._resolve_expressions(n, expressions, intensity)
+        lights = [lightings] * n if (lightings is None or isinstance(lightings, str)) else list(lightings)
+        if backgrounds is None:
+            bgs = [None] * n
+        elif isinstance(backgrounds, tuple) and len(backgrounds) == 3 and isinstance(backgrounds[0], (int, float)):
+            bgs = [backgrounds] * n
+        elif isinstance(backgrounds, np.ndarray) and backgrounds.ndim == 2 and backgrounds.shape == (n, 3):
+            bgs = [(float(backgrounds[i, 0]), float(backgrounds[i, 1]), float(backgrounds[i, 2])) for i in range(n)]
+        else:
+            bgs = [None if b is None else (float(b[0]), float(b[1]), float(b[2])) for b in backgrounds]
 
         if chunk_size is None:
             chunk_size = 1 if n <= self.n_workers * 8 else min(16, max(2, n // (self.n_workers * 4)))
@@ -300,7 +323,7 @@ class AlienRenderPool:
             self._pending[batch_id] = dict(future=fut, paths=[""] * n, remaining=n)
 
         items = [
-            (i, norm[i][0], norm[i][1], paths[i], yaws[i], pitches[i], exprs[i])
+            (i, norm[i][0], norm[i][1], paths[i], yaws[i], pitches[i], rolls[i], exprs[i], lights[i], bgs[i])
             for i in range(n)
         ]
         for k in range(0, n, chunk_size):
@@ -313,8 +336,11 @@ class AlienRenderPool:
         out: str | Path | Sequence[str | Path],
         yaw_deg: float | Sequence[float] | None = None,
         pitch_deg: float | Sequence[float] | None = None,
+        roll_deg: float | Sequence[float] | None = None,
         expressions=None,
         intensity: float = 1.0,
+        lightings: str | Sequence[str | None] | None = None,
+        backgrounds: tuple[float, float, float] | Sequence[tuple[float, float, float] | None] | np.ndarray | None = None,
         prefix: str = "stim",
         chunk_size: int | None = None,
     ) -> list[str]:
@@ -324,8 +350,11 @@ class AlienRenderPool:
             out,
             yaw_deg=yaw_deg,
             pitch_deg=pitch_deg,
+            roll_deg=roll_deg,
             expressions=expressions,
             intensity=intensity,
+            lightings=lightings,
+            backgrounds=backgrounds,
             prefix=prefix,
             chunk_size=chunk_size,
         ).result()

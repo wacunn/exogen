@@ -45,8 +45,13 @@ web/index.html              Three.js studio, real-time expression transitions, b
 scripts/render_stimuli.py   batch renderer writing PNG/JPGs, CSV/NPY parameters, and contact sheets
 scripts/render_expressions.py render expression matrices, intensity sweeps, and animated GIF/WebP clips
 scripts/render_vector.py    render a single parameter vector or JSON file from the CLI
-scripts/make_dataset.py     sharded multi-worker dataset generator for large-scale model training
+scripts/make_dataset.py     multi-factor sharded dataset generator (expressions, lighting, pose, mutations)
+scripts/train_inverse.py    HybridEncoderV2 multi-scale inverse network trainer with live telemetry
+scripts/live_monitor.py     local HTTP monitor streaming batch losses and per-epoch 3D forward(inverse) renders
+scripts/invert.py           image-to-parameter inversion, uncertainty readout, and `--alienify` transfer
+scripts/run_million_scale.sh single-command million-image dataset generation and streaming training
 scripts/build_addon.py      package `dist/exogen_blender_addon.zip`
+models/inverse/             pretrained `HybridEncoderV2` checkpoint (`encoder.pt`), `per_dim.csv`, `summary.json`
 paper/                      LaTeX source, figures, and compiled PDF technical report
 CITATION.cff                academic citation metadata
 LICENSE                     academic & open research software license
@@ -214,6 +219,47 @@ From the CLI:
 
 ```bash
 python scripts/render_expressions.py --out renders/expr_demo --species saurian --intensities 0.35 1.0 --clip --sheet
+```
+
+## Inverse Encoder & Portrait Transfer (`models/inverse/`)
+
+`HybridEncoderV2` (`scripts/train_inverse.py`, `26.8M` parameters) maps a single `224x224` RGB image back to:
+
+1. **10 discrete bauplan posteriors** (`93.2%` mean unseen-identity accuracy; `99.0%` eye count, `99.8%` horn type, `99.7%` tendril type, `98.3%` nose type).
+2. **120 continuous parameters and per-dimension uncertainties** (`median R² = 0.424`, `mean R² = 0.426` across observability-gated dimensions under random 3D poses, 4 lighting presets, varied backdrops, and active expressions; `r = 0.849` cross-condition identity correlation on unseen individuals).
+3. **10 continuous expression intensities** (`mean R² = 0.502`, `overall MAE = 0.052`) plus auxiliary 3D head pose (`1.25°` yaw MAE) and illumination preset (`99.7%`).
+
+![Held-Out Multi-Factor Alien Inversion](models/inversion_demo_sheet.png)
+
+### Inverting Images & Alienifying Human Portraits
+
+Passing a photograph with `--human-portrait` projects the subject directly into the EXO-GEN parameter space ("what the encoder sees") and, with `--alienify`, transfers the extracted craniofacial proportions (`INDIVIDUAL_DIMS` + `Eigen-Identity 1..9`), complexion luminance, head pose, and expression onto target xenotypes:
+
+![Human Portrait Latent Readout and Alienify Transfer](docs/human_alienify_demo.jpg)
+
+```bash
+# Invert alien stimuli and render side-by-side 3D reconstructions
+python scripts/invert.py --model models/inverse/encoder.pt \
+  --images stim_01.png stim_02.png --rerender --out out/inverted
+
+# Inspect direct EXO-GEN latent readout on a human portrait + generate alienified xenotype twins
+python scripts/invert.py --model models/inverse/encoder.pt \
+  --images portrait.jpg --human-portrait --rerender \
+  --alienify spire horned saurian abyss --sheet out/alienify_sheet.jpg --out out/alienified
+```
+
+### Multi-Factor Training, Live Visual Monitor & Million-Scale Runs
+
+```bash
+# Start the live browser monitor (loss curves + per-epoch Forward(Inverse) 3D re-renders)
+python scripts/live_monitor.py --model-dir models/inverse --port 8765
+
+# Render a multi-factor dataset and train HybridEncoderV2 on Apple Metal (MPS) or CUDA
+python scripts/make_dataset.py --out data/train_v04 --n 45000 --size 224 --engine EEVEE --samples 6 --fast --format jpg --workers 8
+python scripts/train_inverse.py --data data/train_v04 --out models/inverse --arch base --epochs 26 --batch 128
+
+# Turnkey 1,000,000-image sharded generation + streaming training (safe Ctrl-C resume)
+bash scripts/run_million_scale.sh 1000000 8 large 24
 ```
 
 ## Technical Report & Citation

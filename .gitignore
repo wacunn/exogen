@@ -8,3 +8,5 @@ data/
 look/
 stimuli/
 inversions/
+models/inverse/encoder_latest.pt
+models/inverse/live_*

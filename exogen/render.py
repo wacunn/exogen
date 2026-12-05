@@ -32,6 +32,8 @@ from .fast_gpu import gpu_available, skin_textures_gpu, eye_texture_gpu
 
 PREFIX = "EXOGEN_"
 
+LIGHT_PRESET_NAMES = ["studio", "portrait", "neutral", "cinematic"]
+
 LIGHT_PRESETS = {
     #            (direction toward the light, rgb, strength, angle_deg) for key, rim, fill
     "studio": [
@@ -126,6 +128,9 @@ class AlienRenderer:
         self._images, self._mats = {}, {}
         self._objects = {}
         self._emit_dirty = True
+        self._active_lighting = None
+        self._active_bg = None
+        self._world_nodes = {}
         self.apply_settings()
         self._setup_world_camera_lights()
         self._build_materials()
@@ -194,10 +199,19 @@ class AlienRenderer:
         s, sc = self.s, self.scene
         world = bpy.data.worlds.get(PREFIX + "world") or bpy.data.worlds.new(PREFIX + "world")
         world.use_nodes = True
-        bg = world.node_tree.nodes["Background"]
-        bg.inputs["Color"].default_value = (*s.background, 1)
+        N, L = world.node_tree.nodes, world.node_tree.links
+        N.clear()
+        out = N.new("ShaderNodeOutputWorld")
+        bg = N.new("ShaderNodeBackground"); bg.name = "Background"
         bg.inputs["Strength"].default_value = 1.15
+        lp = N.new("ShaderNodeLightPath"); lp.name = "LightPath"
+        mix = N.new("ShaderNodeMix"); mix.data_type = "RGBA"; mix.name = "BgCameraMix"
+        L.new(lp.outputs["Is Camera Ray"], mix.inputs["Factor"])
+        L.new(mix.outputs["Result"], bg.inputs["Color"])
+        L.new(bg.outputs["Background"], out.inputs["Surface"])
         sc.world = world
+        self._world_nodes = dict(bg=bg, mix=mix)
+        self.set_background(s.background)
 
         cam_ob = bpy.data.objects.get(PREFIX + "camera")
         if cam_ob is None:
@@ -211,7 +225,21 @@ class AlienRenderer:
         sc.camera = cam_ob
         self.set_lighting(s.lighting)
 
+    def set_background(self, bg_rgb: tuple[float, float, float]):
+        rgb = (float(bg_rgb[0]), float(bg_rgb[1]), float(bg_rgb[2]))
+        if self._active_bg == rgb:
+            return
+        mix = self._world_nodes.get("mix")
+        if mix is not None:
+            # Non-camera bounce rays cap at 0.16 so bright portrait backdrops do not wash out skin contrast
+            bounce = (min(rgb[0], 0.16), min(rgb[1], 0.16), min(rgb[2], 0.16), 1.0)
+            mix.inputs["A"].default_value = bounce
+            mix.inputs["B"].default_value = (*rgb, 1.0)
+        self._active_bg = rgb
+
     def set_lighting(self, preset: str):
+        if self._active_lighting == preset:
+            return
         for i, (direction, rgb, strength, angle) in enumerate(LIGHT_PRESETS[preset]):
             ob = bpy.data.objects.get(f"{PREFIX}sun{i}")
             if ob is None:
@@ -220,6 +248,7 @@ class AlienRenderer:
             ob.data.color, ob.data.energy, ob.data.angle = rgb, strength, math.radians(angle)
             d = _to_blender(direction)
             ob.rotation_euler = _look_rotation(-d / np.linalg.norm(d))
+        self._active_lighting = preset
 
     def _image(self, name: str, size: int, non_color: bool = False, float_buf: bool = False):
         img = bpy.data.images.get(PREFIX + name)
@@ -472,13 +501,20 @@ class AlienRenderer:
         out_path: str | None = None,
         yaw_deg: float | None = None,
         pitch_deg: float | None = None,
+        roll_deg: float = 0.0,
         cats: dict[str, str] | None = None,
         expr=None,
         intensity: float = 1.0,
+        lighting: str | None = None,
+        background: tuple[float, float, float] | None = None,
     ):
+        if lighting is not None:
+            self.set_lighting(lighting)
+        if background is not None:
+            self.set_background(background)
         e_vec = None if expr is None else normalize_expr(expr, intensity=intensity)
         self.update(v, cats=cats, expr=e_vec)
-        self.set_pose(yaw_deg, pitch_deg, expr=e_vec)
+        self.set_pose(yaw_deg, pitch_deg, roll_deg=roll_deg, expr=e_vec)
         if out_path:
             self.scene.render.filepath = str(out_path)
             bpy.ops.render.render(write_still=True)
