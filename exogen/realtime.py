@@ -23,6 +23,7 @@ import time
 from typing import Sequence
 import numpy as np
 
+from .expressions import N_EXPRESSIONS, normalize_expr
 from .latent import indices_to_cats, normalize_cats, sample_genome
 from .render import RenderSettings
 
@@ -95,8 +96,8 @@ def _worker_main(task_q, result_q, settings_dict: dict, cpu_threads: int, warmup
         done = []
         err = None
         try:
-            for idx, v, cats, out_path, yaw_deg, pitch_deg in chunk:
-                renderer.render(v, out_path, yaw_deg=yaw_deg, pitch_deg=pitch_deg, cats=cats)
+            for idx, v, cats, out_path, yaw_deg, pitch_deg, expr_vec in chunk:
+                renderer.render(v, out_path, yaw_deg=yaw_deg, pitch_deg=pitch_deg, cats=cats, expr=expr_vec)
                 done.append((idx, out_path))
         except Exception as exc:
             err = repr(exc)
@@ -247,12 +248,31 @@ class AlienRenderPool:
                 os.makedirs(parent, exist_ok=True)
         return paths
 
+    def _resolve_expressions(self, n: int, expressions, intensity: float) -> list[np.ndarray | None]:
+        if expressions is None:
+            return [None] * n
+        if isinstance(expressions, (str, dict)):
+            e = normalize_expr(expressions, intensity=intensity)
+            return [e] * n
+        if isinstance(expressions, np.ndarray):
+            if expressions.ndim == 1 and expressions.size == N_EXPRESSIONS:
+                e = normalize_expr(expressions, intensity=intensity)
+                return [e] * n
+            if expressions.ndim == 2 and expressions.shape == (n, N_EXPRESSIONS):
+                return [normalize_expr(expressions[i], intensity=intensity) for i in range(n)]
+        seq = list(expressions)
+        if len(seq) != n:
+            raise ValueError(f"Expected {n} expression entries, got {len(seq)}")
+        return [None if item is None else normalize_expr(item, intensity=intensity) for item in seq]
+
     def prefetch_block(
         self,
         genomes,
         out: str | Path | Sequence[str | Path],
         yaw_deg: float | Sequence[float] | None = None,
         pitch_deg: float | Sequence[float] | None = None,
+        expressions=None,
+        intensity: float = 1.0,
         prefix: str = "stim",
         chunk_size: int | None = None,
     ) -> Future[list[str]]:
@@ -269,6 +289,7 @@ class AlienRenderPool:
         paths = self._resolve_paths(n, out, prefix)
         yaws = [yaw_deg] * n if (yaw_deg is None or isinstance(yaw_deg, (int, float))) else list(yaw_deg)
         pitches = [pitch_deg] * n if (pitch_deg is None or isinstance(pitch_deg, (int, float))) else list(pitch_deg)
+        exprs = self._resolve_expressions(n, expressions, intensity)
 
         if chunk_size is None:
             chunk_size = 1 if n <= self.n_workers * 8 else min(16, max(2, n // (self.n_workers * 4)))
@@ -279,7 +300,7 @@ class AlienRenderPool:
             self._pending[batch_id] = dict(future=fut, paths=[""] * n, remaining=n)
 
         items = [
-            (i, norm[i][0], norm[i][1], paths[i], yaws[i], pitches[i])
+            (i, norm[i][0], norm[i][1], paths[i], yaws[i], pitches[i], exprs[i])
             for i in range(n)
         ]
         for k in range(0, n, chunk_size):
@@ -292,6 +313,8 @@ class AlienRenderPool:
         out: str | Path | Sequence[str | Path],
         yaw_deg: float | Sequence[float] | None = None,
         pitch_deg: float | Sequence[float] | None = None,
+        expressions=None,
+        intensity: float = 1.0,
         prefix: str = "stim",
         chunk_size: int | None = None,
     ) -> list[str]:
@@ -301,6 +324,8 @@ class AlienRenderPool:
             out,
             yaw_deg=yaw_deg,
             pitch_deg=pitch_deg,
+            expressions=expressions,
+            intensity=intensity,
             prefix=prefix,
             chunk_size=chunk_size,
         ).result()

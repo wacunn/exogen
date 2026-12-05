@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 
-from .exogen import latent
+from .exogen import expressions, latent
 from .exogen.render import AlienRenderer, RenderSettings, LIGHT_PRESETS, PREFIX
 
 # Dimensions that affect textures vs. 3D geometry (avoids unnecessary mesh rebuilds on pure pigment edits)
@@ -45,6 +45,10 @@ def get_cats(props) -> dict[str, str]:
     return {cid: getattr(props, f"cat_{cid}") for cid in latent.CAT_NAMES}
 
 
+def get_expr(props) -> np.ndarray:
+    return np.array([getattr(props, f"e{i:02d}") for i in range(expressions.N_EXPRESSIONS)], dtype=np.float32)
+
+
 def set_genome(props, v, cats: dict[str, str] | None = None, label: str | None = None):
     _state["suspend"] = True
     try:
@@ -72,13 +76,14 @@ def _flush():
         p = ctx.scene.exogen
         v = get_vector(p)
         cats = get_cats(p)
+        expr = get_expr(p)
         if _state["geom"]:
             _state["geom"] = False
-            r.update_geometry(v, cats=cats)
-            r.set_pose(p.yaw, 1.0)
+            r.update_geometry(v, cats=cats, expr=expr)
+            r.set_pose(p.yaw, 1.0, expr=expr)
         if _state["tex"]:
             _state["tex"] = False
-            r.update_textures(v, cats=cats)
+            r.update_textures(v, cats=cats, expr=expr)
     except Exception as e:
         print("[EXO-GEN] update failed:", e)
     for area in (ctx.screen.areas if ctx.screen else []):
@@ -123,7 +128,27 @@ def _lighting_update(self, context):
 
 def _pose_update(self, context):
     if _state["renderer"] is not None:
-        _state["renderer"].set_pose(self.yaw, 1.0)
+        _state["renderer"].set_pose(self.yaw, 1.0, expr=get_expr(self))
+
+
+def _active_expr_update(self, context):
+    if _state["suspend"]:
+        return
+    _state["suspend"] = True
+    try:
+        idx = expressions.EXPRESSION_INDEX.get(self.active_expr, -1)
+        for i in range(expressions.N_EXPRESSIONS):
+            setattr(self, f"e{i:02d}", float(self.expr_intensity) if i == idx else 0.0)
+    finally:
+        _state["suspend"] = False
+    if self.live:
+        schedule(geometry=True, textures=True)
+
+
+def _expr_channel_update(self, context):
+    if _state["suspend"] or not self.live:
+        return
+    schedule(geometry=True, textures=True)
 
 
 def _make_props():
@@ -158,7 +183,32 @@ def _make_props():
         "yaw": FloatProperty(name="Head turn", default=0.0, min=-90, max=90, update=_pose_update),
         "mutate": FloatProperty(name="Mutation size", default=0.12, min=0.0, max=1.0),
         "out_dir": StringProperty(name="Save to", subtype="DIR_PATH", default="//exogen_renders/"),
+        "active_expr": EnumProperty(
+            name="Display",
+            items=[("neutral", "Neutral (0.00)", "Zero expression baseline")]
+            + [(eid, f"{i + 1:02d}. {lbl}", desc) for i, (eid, lbl, desc) in enumerate(expressions.EXPRESSION_SPECS)],
+            default="neutral",
+            update=_active_expr_update,
+        ),
+        "expr_intensity": FloatProperty(
+            name="Intensity",
+            default=0.0,
+            min=0.0,
+            max=1.0,
+            precision=2,
+            update=_active_expr_update,
+        ),
     }
+    for i, (eid, lbl, desc) in enumerate(expressions.EXPRESSION_SPECS):
+        ann[f"e{i:02d}"] = FloatProperty(
+            name=f"{i + 1:02d} {lbl}",
+            min=0.0,
+            max=1.0,
+            default=0.0,
+            precision=2,
+            description=desc,
+            update=_expr_channel_update,
+        )
     for cid, label, opts in latent.CATEGORICAL_TRAITS:
         ann[f"cat_{cid}"] = EnumProperty(
             name=label,
@@ -260,6 +310,25 @@ class EXOGEN_OT_zero(bpy.types.Operator):
 
     def execute(self, context):
         set_genome(context.scene.exogen, np.zeros(latent.N_DIMS), None, "zero")
+        return {"FINISHED"}
+
+
+class EXOGEN_OT_reset_expr(bpy.types.Operator):
+    bl_idname = "exogen.reset_expression"
+    bl_label = "Reset Neutral Expression"
+    bl_description = "Zero all 10 expression display channels while preserving specimen identity"
+
+    def execute(self, context):
+        p = context.scene.exogen
+        _state["suspend"] = True
+        try:
+            p.active_expr = "neutral"
+            p.expr_intensity = 0.0
+            for i in range(expressions.N_EXPRESSIONS):
+                setattr(p, f"e{i:02d}", 0.0)
+        finally:
+            _state["suspend"] = False
+        schedule(geometry=True, textures=True)
         return {"FINISHED"}
 
 
@@ -368,6 +437,10 @@ class EXOGEN_OT_save(bpy.types.Operator):
                     lighting=p.lighting,
                     engine=p.engine,
                     cats=get_cats(p),
+                    expression={
+                        expressions.EXPRESSION_NAMES[i]: round(float(x), 4)
+                        for i, x in enumerate(get_expr(p))
+                    },
                     vector=[round(float(x), 5) for x in get_vector(p)],
                 ),
                 f,
@@ -418,6 +491,22 @@ class EXOGEN_PT_bauplan(bpy.types.Panel):
             col.prop(p, f"cat_{cid}")
 
 
+class EXOGEN_PT_expressions(bpy.types.Panel):
+    bl_space_type, bl_region_type, bl_category, bl_label = "VIEW_3D", "UI", "EXO-GEN", "00b. Expression Display (10 States)"
+    bl_parent_id = "EXOGEN_PT_main"
+
+    def draw(self, context):
+        p = context.scene.exogen
+        col = self.layout.column(align=True)
+        col.prop(p, "active_expr")
+        col.prop(p, "expr_intensity", slider=True)
+        col.operator("exogen.reset_expression", icon="LOOP_BACK")
+        col.separator()
+        col.label(text="10 Blendable State Channels:")
+        for i in range(expressions.N_EXPRESSIONS):
+            col.prop(p, f"e{i:02d}", slider=True)
+
+
 class EXOGEN_PT_render(bpy.types.Panel):
     bl_space_type, bl_region_type, bl_category, bl_label = "VIEW_3D", "UI", "EXO-GEN", "Render & Export"
     bl_parent_id = "EXOGEN_PT_main"
@@ -459,6 +548,7 @@ CLASSES = [
     EXOGEN_OT_individual,
     EXOGEN_OT_mutate,
     EXOGEN_OT_zero,
+    EXOGEN_OT_reset_expr,
     EXOGEN_OT_zero_category,
     EXOGEN_OT_copy,
     EXOGEN_OT_paste,
@@ -466,6 +556,7 @@ CLASSES = [
     EXOGEN_OT_save,
     EXOGEN_PT_main,
     EXOGEN_PT_bauplan,
+    EXOGEN_PT_expressions,
     EXOGEN_PT_render,
     *CATEGORY_PANELS,
 ]

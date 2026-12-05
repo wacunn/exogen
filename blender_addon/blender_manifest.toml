@@ -1,10 +1,10 @@
 schema_version = "1.0.0"
 
 id = "exogen"
-version = "0.3.0"
+version = "0.4.0"
 name = "EXO-GEN Alien Face Studio"
-tagline = "10 categorical bauplans + 120 continuous sliders for parametric alien faces"
-maintainer = "Wil"
+tagline = "10 categorical bauplans + 120 continuous traits + 10 dynamic expression states"
+maintainer = "William A. Cunningham"
 type = "add-on"
 blender_version_min = "4.2.0"
 license = ["SPDX:GPL-3.0-or-later"]

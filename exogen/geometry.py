@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 import numpy as np
 
+from .expressions import expression_channels, expression_pose_delta, is_neutral_expr
 from .latent import normalize_cats
 
 
@@ -523,7 +524,179 @@ def _sculpt_mid_and_lower_face(v: np.ndarray, cats: dict[str, str], nx, ny, nz, 
     return x, y, z
 
 
-def _carve_sockets_and_place_eyes(v: np.ndarray, cats: dict[str, str], nx, ny, nz, x, y, z):
+def _apply_expression_cranium_and_face(
+    v: np.ndarray,
+    cats: dict[str, str],
+    ch: dict[str, float],
+    nx,
+    ny,
+    nz,
+    x,
+    y,
+    z,
+):
+    """Apply continuous xenobiological expression deformations across throat, gills, cranium, brow, naris, and mouth."""
+    absx = np.abs(nx)
+    sgn = np.sign(nx)
+    front = np.maximum(0.0, nz)
+    F = front * _smoothstep(0.06, 0.28, front)
+
+    # 1. Gular / cervical throat sac inflation or retraction (works across all bust types)
+    gul = ch["gular_inflate"]
+    if abs(gul) > 1e-4:
+        g_zone = _g2(absx, ny, 0.0, -0.56, 0.26, 0.17) * np.maximum(0.0, nz + 0.18)
+        g_lat = _g2(absx, ny, 0.28, -0.56, 0.19, 0.16) * (0.4 + 0.6 * front)
+        z = z + g_zone * (gul * 0.185)
+        y = y - g_zone * (max(0.0, gul) * 0.062)
+        x = x + sgn * g_lat * (gul * 0.082)
+
+    # 2. Branchial / lateral neck & cheek gill flare
+    gf = ch["gill_flare"]
+    if abs(gf) > 1e-4:
+        neck_gill = _g2(absx, ny, 0.42, -0.60, 0.19, 0.15) * (0.35 + 0.65 * front)
+        cheek_gill = _g2(absx, ny, 0.40, -0.19, 0.12, 0.11) * F
+        ripple = np.sin(ny * 56.0) * max(0.0, gf) * 0.024
+        x = x + sgn * (neck_gill * gf * 0.065 + cheek_gill * gf * 0.032)
+        z = z + (neck_gill + cheek_gill) * ripple
+
+    # 3. Masseter / temporalis clench & sternocleidomastoid neck tendon tension
+    jc = ch["jaw_clench"]
+    if abs(jc) > 1e-4:
+        masseter = _g2(absx, ny, 0.52, -0.32, 0.16, 0.14) * (0.35 + 0.65 * front)
+        temporalis = _g2(absx, ny, 0.62, 0.22, 0.15, 0.14) * (0.35 + 0.65 * front)
+        scm_cord = np.exp(-(((absx - 0.24) / 0.075) ** 2)) * _smoothstep(-0.48, -0.62, ny) * _smoothstep(-0.88, -0.72, ny) * front
+        x = x + sgn * (masseter * 0.070 + temporalis * 0.040) * jc
+        z = z + masseter * 0.030 * jc + scm_cord * 0.048 * max(0.0, jc)
+
+    # 4. Mandible / chin drop vs. recoil tuck
+    jd = ch["jaw_drop"]
+    if abs(jd) > 1e-4:
+        jaw_m = _smoothstep(-0.26, -0.44, ny) * _smoothstep(-0.66, -0.50, ny) * _smoothstep(0.46, 0.14, absx) * F
+        y = y - jaw_m * (jd * 0.072)
+        z = z - jaw_m * (max(0.0, -jd) * 0.048 + max(0.0, jd) * 0.020)
+
+    # 5. Pilomotor dermal crest & malar bristle micro-ridges
+    pm = ch["pilomotor"]
+    if pm > 1e-4:
+        crown_m = _smoothstep(0.08, 0.42, ny) * (0.55 + 0.45 * np.exp(-((absx / 0.28) ** 2)))
+        malar_r = _g2(absx, ny, 0.40, -0.04, 0.17, 0.11) * F
+        wave_p = (np.cos(ny * 28.0 + absx * 10.0) * 0.5 + 0.5) ** 3
+        br = pm * (crown_m * 0.034 + malar_r * 0.030) * (0.35 + 0.65 * wave_p)
+        x = x + nx * br
+        y = y + ny * br * 0.75
+        z = z + nz * br
+
+    # 6. Supraorbital brow depression, inner-brow lift & hemifacial cant asymmetry
+    bl, biu, asym = ch["brow_lower"], ch["brow_inner_up"], ch["asym_lid"]
+    specs = eye_specs(v, cats)
+    top_ey = max((s["ny"] for s in specs), default=0.115)
+    eye_x = 0.27 + v[16] * 0.085
+    if abs(bl) > 1e-4:
+        brow_band = _g2(absx, ny, eye_x * 0.85, top_ey + 0.115, 0.23, 0.068) * F
+        glabella = _g2(absx, ny, 0.0, top_ey + 0.085, 0.038, 0.058) * F
+        y = y - brow_band * (bl * 0.052)
+        z = z + brow_band * (bl * 0.044) - glabella * (max(0.0, bl) * 0.038)
+    if abs(biu) > 1e-4:
+        inner_b = _g2(absx, ny, eye_x * 0.42, top_ey + 0.125, 0.12, 0.068) * F
+        y = y + inner_b * (biu * 0.054)
+        z = z + inner_b * (biu * 0.025)
+    if abs(asym) > 1e-4:
+        hemi_b = _g2(absx, ny, eye_x * 0.88, top_ey + 0.115, 0.19, 0.068) * F * sgn
+        y = y + hemi_b * (asym * 0.048)
+        z = z + hemi_b * (asym * 0.022)
+
+    # 7. Midface bridge scrunch & zygomatic cheek pad lift
+    scrunch, clift = ch["midface_scrunch"], ch["cheek_lift"]
+    if abs(scrunch) > 1e-4:
+        mf = _g2(absx, ny, 0.12, -0.05, 0.21, 0.11) * F
+        wr = np.sin(ny * 62.0) * _g2(absx, ny, 0.0, 0.02, 0.085, 0.075) * F
+        y = y + mf * (scrunch * 0.052)
+        z = z + mf * (scrunch * 0.022) + wr * (max(0.0, scrunch) * 0.022)
+    if abs(clift) > 1e-4:
+        ch_m = _g2(absx, ny, 0.36, -0.06, 0.17, 0.11) * F
+        y = y + ch_m * (clift * 0.046)
+        z = z + ch_m * (clift * 0.038)
+
+    # 8. Olfactory naris / slit dilation vs. pinching
+    nf = ch["nostril_flare"]
+    if abs(nf) > 1e-4:
+        ntype = cats["nose_type"]
+        tip_y = -0.145 - v[36] * 0.065
+        if ntype in ("bridged", "snout"):
+            wx = 0.082 + v[41] * 0.042 + v[31] * 0.022 + (0.022 if ntype == "snout" else 0.0)
+            nw = _g2(absx, ny, wx, tip_y - 0.015, 0.048, 0.040) * F
+            npit = _g2(absx, ny, wx * 0.72, tip_y - 0.030, 0.030, 0.024) * F
+            x = x + sgn * nw * (nf * 0.042)
+            z = z + nw * (nf * 0.028) - npit * (nf * 0.042)
+        elif ntype == "slits":
+            sx_l = 0.058 + v[41] * 0.025 + v[31] * 0.018
+            sl_z = _g2(absx, ny, sx_l, -0.09 - v[36] * 0.05, 0.045, 0.038) * F
+            x = x + sgn * sl_z * (nf * 0.032)
+            z = z - sl_z * (nf * 0.038)
+        else:
+            # Subtle mid-nasal plate tension on noseless species
+            np_z = _g2(absx, ny, 0.07, -0.12, 0.065, 0.045) * F
+            z = z + np_z * (nf * 0.024)
+
+    # 9. Adaptive Oral / Siphon / Dermal-Plate Mechanics
+    msplay, mpuck, mopen, aear = ch["mouth_splay"], ch["mouth_pucker"], ch["mouth_open"], ch["asym_ear"]
+    if abs(msplay) + abs(mpuck) + abs(mopen) + abs(aear) > 1e-4:
+        mtype = cats["mouth_type"]
+        mspan = 0.165 + v[49] * 0.085
+        mcy = -0.355 + ((absx / max(0.08, mspan)) ** 2) * v[50] * 0.065
+
+        if mtype in ("lipped", "slit"):
+            comm = _g2(absx, ny, mspan * 0.92, mcy, 0.068, 0.048) * F
+            center_m = _g2(absx, ny, 0.0, mcy, mspan * 0.78, 0.052) * F
+            ul_band = np.exp(-0.5 * (((ny - (mcy + 0.018)) / 0.024) ** 2)) * _smoothstep(mspan * 1.05, mspan * 0.45, absx) * F
+            ll_band = np.exp(-0.5 * (((ny - (mcy - 0.020)) / 0.026) ** 2)) * _smoothstep(mspan * 1.05, mspan * 0.45, absx) * F
+            fiss = np.exp(-0.5 * (((ny - mcy) / 0.015) ** 2)) * _smoothstep(mspan * 0.98, mspan * 0.40, absx) * F
+
+            x = x + sgn * comm * (msplay * 0.058 - mpuck * 0.050)
+            z = z + center_m * (mpuck * 0.042 - msplay * 0.018) - fiss * (max(0.0, mopen) * 0.082)
+            y = y + ul_band * (max(0.0, mopen) * 0.032) - ll_band * (max(0.0, mopen) * 0.040)
+            y = y - (ul_band - ll_band) * (max(0.0, mpuck) * 0.016)
+            if abs(aear) > 1e-4:
+                y = y + comm * sgn * (aear * 0.032)
+                x = x + comm * (aear * 0.016)
+
+        elif mtype == "orifice":
+            rad_r = 0.058 + (v[49] + 1.0) * 0.025
+            d_or = np.hypot(absx / rad_r, (ny + 0.36) / (rad_r * 0.92))
+            ring_m = np.exp(-(((d_or - 1.0) / 0.42) ** 2)) * F
+            core_m = _smoothstep(0.95, 0.15, d_or) * F
+            dilate = 0.65 * mopen + 0.55 * msplay - 0.75 * mpuck
+            x = x + sgn * ring_m * (dilate * 0.028)
+            y = y + np.sign(ny + 0.36) * ring_m * (dilate * 0.025)
+            z = z + ring_m * (mpuck * 0.036) - core_m * (max(0.0, dilate) * 0.055)
+
+        elif mtype == "mandible":
+            cav_m = _g2(absx, ny, 0.0, -0.37, 0.085, 0.075) * F
+            sock_m = _g2(absx, ny, 0.14, -0.37, 0.055, 0.075) * F
+            gape = 0.6 * mopen + 0.7 * msplay - 0.7 * mpuck
+            z = z - cav_m * (max(0.0, gape) * 0.048)
+            x = x + sgn * sock_m * (gape * 0.028)
+
+        else:  # mtype == "none": subtle lower-face dermal plate tension & submalar dimpling
+            plate_c = _g2(absx, ny, 0.0, -0.36, 0.14, 0.075) * F
+            plate_l = _g2(absx, ny, 0.22, -0.34, 0.085, 0.065) * F
+            z = z - plate_c * (mpuck * 0.028) + plate_l * (msplay * 0.022)
+            x = x + sgn * plate_l * (msplay * 0.024 - mpuck * 0.020)
+
+    return x, y, z
+
+
+def _carve_sockets_and_place_eyes(
+    v: np.ndarray,
+    cats: dict[str, str],
+    nx,
+    ny,
+    nz,
+    x,
+    y,
+    z,
+    expr_ch: dict[str, float] | None = None,
+):
     """Carve orbital cavities & eyelids directly relative to the actual midface surface, and return exact eye anchors."""
     specs = eye_specs(v, cats)
     if not specs:
@@ -564,35 +737,51 @@ def _carve_sockets_and_place_eyes(v: np.ndarray, cats: dict[str, str], nx, ny, n
         ry = R * 0.86
         r_ell = np.hypot(u / rx, w / ry)
 
+        ap_scale = 1.0
+        squint_amt = 0.0
+        prot_delta = 0.0
+        if expr_ch is not None:
+            hemi = float(np.sign(enx)) if abs(enx) > 0.025 else 0.0
+            local_open = (
+                expr_ch["lid_open"]
+                - 0.75 * expr_ch["lid_squint"]
+                + 0.62 * expr_ch["asym_lid"] * hemi
+            )
+            ap_scale = float(np.clip(1.0 + 0.36 * local_open, 0.48, 1.40))
+            squint_amt = float(np.clip(expr_ch["lid_squint"] - 0.45 * expr_ch["asym_lid"] * hemi, 0.0, 1.0))
+            prot_delta = float(expr_ch["eye_protrude"]) * R * 0.22
+
         if etype == "lidded":
             sock = np.exp(-0.5 * (r_ell ** 2)) * F
             sock_depth = R * (0.52 + (orb_depth + 1.0) * 0.16)
 
             norm_u = np.clip(u / (rx * 0.96), -1.0, 1.0)
-            open_half_h = ry * 0.58 * np.maximum(0.0, 1.0 - norm_u ** 2) ** 0.70
-            lid_band = np.exp(-(((np.abs(w) - open_half_h * 1.08) / (ry * 0.25)) ** 2)) * _smoothstep(1.18, 0.65, np.abs(norm_u)) * F
-            tarsal_crease = np.exp(-(((w - (open_half_h * 1.08 + ry * 0.35)) / (ry * 0.11)) ** 2)) * _smoothstep(1.12, 0.55, np.abs(norm_u)) * F
+            open_half_h = ry * 0.58 * ap_scale * np.maximum(0.0, 1.0 - norm_u ** 2) ** 0.70
+            # Lower lid pushes slightly higher during focal squint (`lid_squint`)
+            w_shifted = w - squint_amt * ry * 0.07
+            lid_band = np.exp(-(((np.abs(w_shifted) - open_half_h * 1.08) / (ry * 0.25)) ** 2)) * _smoothstep(1.18, 0.65, np.abs(norm_u)) * F
+            tarsal_crease = np.exp(-(((w_shifted - (open_half_h * 1.08 + ry * 0.35)) / (ry * 0.11)) ** 2)) * _smoothstep(1.12, 0.55, np.abs(norm_u)) * F
 
-            z = z - sock * sock_depth + lid_band * (R * 0.32) - tarsal_crease * (R * 0.16)
-            eye_cz = sz - sock_depth - R * (0.28 - protrusion * 0.16)
+            z = z - sock * sock_depth + lid_band * (R * (0.32 + squint_amt * 0.08)) - tarsal_crease * (R * 0.16)
+            eye_cz = sz - sock_depth - R * (0.28 - protrusion * 0.16) + prot_delta
             placed.append(dict(
                 **sp,
                 pos=(sx, sy, eye_cz),
                 rot=(0.0, np.sign(enx) * 0.16 if abs(enx) > 0.02 else 0.0, ang),
                 radii=(R * 1.12, R * 0.92, R * 1.05),
                 ap_rx=rx * 0.90,
-                ap_ry=ry * 0.55,
+                ap_ry=ry * 0.55 * ap_scale,
             ))
 
         elif etype == "lidless":
-            rx_l, ry_l = R * 1.12, R * 1.00
+            rx_l, ry_l = R * 1.12, R * (1.00 * np.clip(0.70 + 0.30 * ap_scale, 0.76, 1.18))
             r_l = np.hypot(u / rx_l, w / ry_l)
             collar = np.exp(-(((r_l - 1.05) / 0.18) ** 2)) * F
             pit = _smoothstep(1.04, 0.55, r_l) * F
             pit_depth = R * (0.56 + (orb_depth + 1.0) * 0.14)
-            z = z + collar * (R * 0.18) - pit * pit_depth
+            z = z + collar * (R * (0.18 + squint_amt * 0.07)) - pit * pit_depth
 
-            eye_cz = sz - pit_depth * 0.52 - R * (0.20 - protrusion * 0.16)
+            eye_cz = sz - pit_depth * 0.52 - R * (0.20 - protrusion * 0.16) + prot_delta
             placed.append(dict(
                 **sp,
                 pos=(sx, sy, eye_cz),
@@ -607,9 +796,9 @@ def _carve_sockets_and_place_eyes(v: np.ndarray, cats: dict[str, str], nx, ny, n
             r_c = np.hypot(u / rx_c, w / ry_c)
             sclerite = np.exp(-(((r_c - 1.04) / 0.16) ** 2)) * F
             seat = _smoothstep(1.02, 0.52, r_c) * F
-            z = z + sclerite * (R * 0.22) - seat * (R * 0.42)
+            z = z + sclerite * (R * (0.22 + squint_amt * 0.06)) - seat * (R * 0.42)
 
-            eye_cz = sz - R * (0.18 - protrusion * 0.15)
+            eye_cz = sz - R * (0.18 - protrusion * 0.15) + prot_delta * 0.8
             placed.append(dict(
                 **sp,
                 pos=(sx, sy, eye_cz),
@@ -620,19 +809,19 @@ def _carve_sockets_and_place_eyes(v: np.ndarray, cats: dict[str, str], nx, ny, n
             ))
 
         else:  # "slit_pit"
-            rx_s, ry_s = R * 1.14, max(0.022, R * 0.46)
+            rx_s, ry_s = R * 1.14, max(0.020, R * 0.46 * ap_scale)
             r_s = np.hypot(u / rx_s, w / ry_s)
             rim_s = np.exp(-(((r_s - 1.14) / 0.24) ** 2)) * F
             fissure = _smoothstep(1.08, 0.35, r_s) * F
             f_depth = R * (0.64 + (orb_depth + 1.0) * 0.14)
             z = z + rim_s * (R * 0.15) - fissure * f_depth
 
-            eye_cz = sz - f_depth * 0.55 - R * (0.10 - protrusion * 0.10)
+            eye_cz = sz - f_depth * 0.55 - R * (0.10 - protrusion * 0.10) + prot_delta * 0.7
             placed.append(dict(
                 **sp,
                 pos=(sx, sy, eye_cz),
                 rot=(0.0, np.sign(enx) * 0.16 if abs(enx) > 0.02 else 0.0, ang),
-                radii=(R * 1.12, max(0.024, R * 0.48), R * 0.74),
+                radii=(R * 1.12, max(0.022, R * 0.48 * np.clip(ap_scale, 0.72, 1.25)), R * 0.74),
                 ap_rx=rx_s * 0.90,
                 ap_ry=ry_s * 0.94,
             ))
@@ -666,26 +855,37 @@ def build_head_and_eyes(
     ws: int | None = None,
     hs: int | None = None,
     lod: str = "high",
+    expr=None,
 ) -> list[Part]:
     if ws is None or hs is None:
         ws_d, hs_d = HEAD_LOD_RES.get(lod, HEAD_LOD_RES["high"])
         ws = ws_d if ws is None else ws
         hs = hs_d if hs is None else hs
     cats = normalize_cats(cats, v)
+    expr_ch = None if is_neutral_expr(expr) else expression_channels(expr)
     n, loop_uvs, faces = _uv_sphere(ws, hs, foveated=True)
     nx, ny, nz = n[:, 0].copy(), n[:, 1].copy(), n[:, 2].copy()
 
     x, y, z = _deform_cranium_and_bust(v, cats, nx, ny, nz)
     x, y, z = _sculpt_mid_and_lower_face(v, cats, nx, ny, nz, x, y, z)
-    x, y, z, placed_eyes = _carve_sockets_and_place_eyes(v, cats, nx, ny, nz, x, y, z)
+    if expr_ch is not None:
+        x, y, z = _apply_expression_cranium_and_face(v, cats, expr_ch, nx, ny, nz, x, y, z)
+    x, y, z, placed_eyes = _carve_sockets_and_place_eyes(v, cats, nx, ny, nz, x, y, z, expr_ch=expr_ch)
 
     head_part = Part("head", np.stack([x, y, z], -1), faces, None, "skin", loop_uvs=loop_uvs, closed=True)
     eye_parts = _build_eye_parts(placed_eyes, cats["eye_type"], lod=lod)
     return [head_part, *eye_parts]
 
 
-def build_head(v: np.ndarray, cats: dict[str, str] | None = None, ws: int | None = None, hs: int | None = None, lod: str = "high") -> Part:
-    return build_head_and_eyes(v, cats=cats, ws=ws, hs=hs, lod=lod)[0]
+def build_head(
+    v: np.ndarray,
+    cats: dict[str, str] | None = None,
+    ws: int | None = None,
+    hs: int | None = None,
+    lod: str = "high",
+    expr=None,
+) -> Part:
+    return build_head_and_eyes(v, cats=cats, ws=ws, hs=hs, lod=lod, expr=expr)[0]
 
 
 # ---------------------------------------------------------------- transforms
@@ -747,11 +947,12 @@ def _quad_bezier(p0, p1, p2, n=18):
     return (1 - t) ** 2 * p0 + 2 * (1 - t) * t * p1 + t ** 2 * p2
 
 
-def build_ears(v: np.ndarray, cats: dict[str, str] | None = None) -> list[Part]:
+def build_ears(v: np.ndarray, cats: dict[str, str] | None = None, expr=None) -> list[Part]:
     cats = normalize_cats(cats, v)
     etype = cats["ear_type"]
     if etype in ("none", "tympanic"):
         return []
+    expr_ch = None if is_neutral_expr(expr) else expression_channels(expr)
 
     ear_size = max(0.14, (v[60] + 0.85) * 0.62)
     point = max(0.0, (v[61] + 0.3) * 0.9)
@@ -840,11 +1041,15 @@ def build_ears(v: np.ndarray, cats: dict[str, str] | None = None) -> list[Part]:
 
         anchor = _eval_surface_point(v, cats, side * 0.98, 0.02 + height, -0.06)
         anchor[0] -= side * 0.045  # seat root snugly inside temporal skull
-        verts = _xform(
-            verts,
-            anchor,
-            (0.0, side * (-0.50 + flare * 0.36), side * (0.08 + point * 0.08)),
-        )
+        ry_ear = side * (-0.50 + flare * 0.36)
+        rz_ear = side * (0.08 + point * 0.08)
+        rx_ear = 0.0
+        if expr_ch is not None:
+            ef = expr_ch["ear_flare"] + 0.55 * expr_ch["asym_ear"] * side
+            ry_ear += side * (ef * 0.44)
+            rz_ear += side * (ef * 0.16)
+            rx_ear += -ef * 0.08
+        verts = _xform(verts, anchor, (rx_ear, ry_ear, rz_ear))
         parts.append(Part(f"ear_{i}", verts, faces, uv, "skin", closed=True))
     return parts
 
@@ -929,8 +1134,9 @@ def _anchored_root(v: np.ndarray, cats: dict[str, str], dx: float, dy: float, dz
     return p - u * inset
 
 
-def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None) -> list[Part]:
+def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None, expr=None) -> list[Part]:
     cats = normalize_cats(cats, v)
+    expr_ch = None if is_neutral_expr(expr) else expression_channels(expr)
     parts = []
     horn_sz = max(0.15, (v[66] + 1.0) * 0.5)
     curve = v[67]
@@ -1001,14 +1207,17 @@ def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None) -> list[
     # 2. Articulated Lateral Mandibles when mouth_type == "mandible"
     if cats["mouth_type"] == "mandible":
         m_spread = 0.03 + max(-0.015, v[47] * 0.03)
+        if expr_ch is not None:
+            m_gape = 0.85 * expr_ch["mouth_splay"] + 0.45 * expr_ch["mouth_open"] - 0.80 * expr_ch["mouth_pucker"] - 0.55 * expr_ch["jaw_clench"]
+            m_spread = float(np.clip(m_spread + m_gape * 0.065, -0.025, 0.14))
         m_len = 0.22 + (v[48] + 1.0) * 0.06
         m_mat = "horn" if cats["integument"] in ("carapace", "scales") else "skin_tube"
         for i, side in enumerate((-1, 1)):
             r0 = _anchored_root(v, cats, side * 0.25, -0.33, 0.72, inset=0.045)
             pts = [
                 r0,
-                r0 + np.array([side * 0.045, -0.035, m_len * 0.45]),
-                r0 + np.array([side * 0.015, -0.075, m_len * 0.78]),
+                r0 + np.array([side * (0.045 + max(0.0, m_spread - 0.03) * 0.45), -0.035, m_len * 0.45]),
+                r0 + np.array([side * (0.015 + (m_spread - 0.03) * 0.75), -0.075, m_len * 0.78]),
                 r0 + np.array([-side * (0.055 - m_spread), -0.090, m_len * 0.88]),
             ]
             parts.append(_tube(pts, 0.052, 0.78, 28, 16, ridges=0.55, name=f"mandible_{i}", material=m_mat))
@@ -1017,6 +1226,7 @@ def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None) -> list[
     ttype = cats["tendril_type"]
     t_dens = (v[69] + 1.0) * 0.5
     t_len = 0.28 + (v[70] + 1.0) * 0.30
+    tc = expr_ch["tendril_curl"] if expr_ch is not None else 0.0
 
     if ttype == "jaw":
         pairs = 2 if t_dens > 0.58 else 1
@@ -1025,9 +1235,9 @@ def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None) -> list[
                 r0 = _anchored_root(v, cats, side * 0.48, -0.24 - p * 0.13, 0.34 - p * 0.08, inset=0.03)
                 pts = [
                     r0,
-                    r0 + np.array([side * (0.10 + p * 0.04), -t_len * 0.36, 0.04]),
-                    r0 + np.array([side * (0.14 + p * 0.06), -t_len * 0.76, -0.06]),
-                    r0 + np.array([side * (0.08 + p * 0.08), -t_len * 1.08, -0.01]),
+                    r0 + np.array([side * (0.10 + p * 0.04 + tc * 0.04), -t_len * (0.36 - tc * 0.05), 0.04 + tc * 0.03]),
+                    r0 + np.array([side * (0.14 + p * 0.06 + tc * 0.09), -t_len * (0.76 - tc * 0.14), -0.06 + tc * 0.08]),
+                    r0 + np.array([side * (0.08 + p * 0.08 + tc * 0.16), -t_len * (1.08 - tc * 0.26), -0.01 + tc * 0.15]),
                 ]
                 parts.append(_tube(pts, 0.032, 0.90, 38, 14, name=f"tendril_jaw_{p}_{i}", material="skin_tube"))
 
@@ -1040,12 +1250,12 @@ def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None) -> list[
                 dx = side * (0.10 + frac * 0.22)
                 dy = -0.32 - frac * 0.06
                 r0 = _anchored_root(v, cats, dx, dy, 0.78, inset=0.03)
-                curl = (0.06 if p % 2 == 0 else -0.04)
+                curl = (0.06 if p % 2 == 0 else -0.04) + tc * 0.11
                 pts = [
                     r0,
-                    r0 + np.array([side * (0.04 + frac * 0.08), -t_len * 0.32, 0.06]),
-                    r0 + np.array([side * (0.08 + frac * 0.12), -t_len * 0.70, curl]),
-                    r0 + np.array([side * (0.03 + frac * 0.14), -t_len * 1.02, -curl * 0.6]),
+                    r0 + np.array([side * (0.04 + frac * 0.08 + tc * 0.04), -t_len * (0.32 - tc * 0.05), 0.06 + tc * 0.04]),
+                    r0 + np.array([side * (0.08 + frac * 0.12 + tc * 0.10), -t_len * (0.70 - tc * 0.15), curl]),
+                    r0 + np.array([side * (0.03 + frac * 0.14 + tc * 0.18), -t_len * (1.02 - tc * 0.28), -curl * 0.6 + tc * 0.16]),
                 ]
                 parts.append(_tube(pts, 0.034 - frac * 0.005, 0.86, 40, 14, name=f"tendril_oral_{p}_{i}", material="skin_tube"))
 
@@ -1058,15 +1268,19 @@ def build_appendages(v: np.ndarray, cats: dict[str, str] | None = None) -> list[
                 r0 = _anchored_root(v, cats, side * 0.64, -0.04 - k * 0.11, 0.48 - k * 0.10, inset=0.025)
                 pts = [
                     r0,
-                    r0 + np.array([side * L * 0.55, -0.03, -L * 0.35]),
-                    r0 + np.array([side * L * 0.98, -0.08, -L * 0.78]),
+                    r0 + np.array([side * L * (0.55 + tc * 0.18), -0.03 + tc * 0.03, -L * (0.35 - tc * 0.16)]),
+                    r0 + np.array([side * L * (0.98 + tc * 0.30), -0.08 + tc * 0.07, -L * (0.78 - tc * 0.28)]),
                 ]
                 parts.append(_tube(pts, 0.024, 0.94, 20, 12, name=f"cheek_spine_{k}_{i}", material=sp_mat))
 
     return parts
 
 
-def build_parts(v: np.ndarray, cats: dict[str, str] | None = None, lod: str = "high") -> list[Part]:
+def build_parts(v: np.ndarray, cats: dict[str, str] | None = None, lod: str = "high", expr=None) -> list[Part]:
     v = np.asarray(v, dtype=np.float64)
     cats = normalize_cats(cats, v)
-    return [*build_head_and_eyes(v, cats, lod=lod), *build_ears(v, cats), *build_appendages(v, cats)]
+    return [
+        *build_head_and_eyes(v, cats, lod=lod, expr=expr),
+        *build_ears(v, cats, expr=expr),
+        *build_appendages(v, cats, expr=expr),
+    ]

@@ -1,0 +1,27 @@
+EXO-GEN Academic & Open Research Software License
+
+Copyright (c) 2026 William A. Cunningham
+Department of Psychology & Department of Computer Science, University of Toronto
+
+Permission is granted, free of charge, to any person or institution obtaining a copy
+of EXO-GEN and its associated source code, parameter specifications, documentation,
+and technical report (collectively, the "Software") to use, copy, modify, merge,
+archive, publish, and distribute the Software and rendered outputs for research,
+educational, and software development purposes, subject to the following conditions:
+
+1. Attribution: Redistributions of source code or substantial portions of the Software
+   must retain the above copyright notice, this condition list, and the disclaimer below.
+2. Academic Citation: Publications, preprints, datasets, or public benchmarks that use
+   EXO-GEN or derivative stimuli should cite the companion technical report listed in
+   CITATION.cff (Cunningham, 2026).
+3. Non-Endorsement: Neither the name of the author nor the University of Toronto may
+   be used to endorse or promote derivative works without prior written consent.
+
+Note on Blender Extension Packaging: When packaged and executed inside Blender via
+`blender_addon/`, the Blender add-on interface is distributed under GPL-3.0-or-later
+for compatibility with Blender's `bpy` runtime API.
+
+DISCLAIMER: THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, OR
+NON-INFRINGEMENT. IN NO EVENT SHALL THE AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY
+CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE.

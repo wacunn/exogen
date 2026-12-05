@@ -220,6 +220,54 @@
                 </button>
             </div>
 
+            <!-- Continuous Expression Display (10 Ethological States) -->
+            <div class="p-3.5 border-b border-borderSci bg-panelLight/30">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-[11px] font-mono uppercase tracking-wider text-cyanGlow">Expression Display (10 States)</h2>
+                    <button id="btnBlindExpr" type="button" class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-obsidian hover:bg-panelLight border border-borderSci text-slate-400 cursor-pointer" title="Toggle blind state labels (State 01..10) to test cue reading">Labels: ON</button>
+                </div>
+
+                <div class="space-y-2">
+                    <div>
+                        <label for="exprSelect" class="sr-only">Active Expression State</label>
+                        <select id="exprSelect" class="w-full bg-obsidian border border-borderSci focus:border-cyanGlow rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-200 outline-none cursor-pointer">
+                            <!-- Populated via JS -->
+                        </select>
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between text-[10px] font-mono mb-1">
+                            <span class="text-slate-400">Display Intensity</span>
+                            <span id="exprIntensityLabel" class="text-amberGlow font-semibold">0.00</span>
+                        </div>
+                        <input id="exprIntensitySlider" type="range" min="0" max="100" value="0" class="w-full exo-slider" aria-label="Expression Intensity">
+                    </div>
+
+                    <div id="exprCueReadout" class="text-[10px] font-mono leading-snug text-slate-400 bg-obsidian/80 border border-borderSci rounded-lg px-2.5 py-1.5 min-h-[34px]">
+                        Neutral baseline (identity only, 0.00 across all 10 states).
+                    </div>
+
+                    <div class="flex gap-1.5">
+                        <button id="btnPlayExprPulse" type="button" class="flex-1 py-1.5 px-2.5 rounded-lg bg-cyanGlow/15 hover:bg-cyanGlow/25 border border-cyanGlow/40 text-[11px] font-mono text-cyan-200 transition cursor-pointer">
+                            &#9654; Play Dynamic Pulse
+                        </button>
+                        <button id="btnResetExpr" type="button" class="py-1.5 px-2.5 rounded-lg bg-panelLight hover:bg-slate-800 border border-borderSci text-[11px] font-mono text-slate-300 transition cursor-pointer">
+                            Neutral
+                        </button>
+                    </div>
+
+                    <details class="group pt-1">
+                        <summary class="text-[10px] font-mono text-slate-400 hover:text-cyanGlow cursor-pointer select-none list-none flex items-center justify-between">
+                            <span>Blend All 10 Channels</span>
+                            <span class="text-[9px] group-open:rotate-90 transition-transform">&#9656;</span>
+                        </summary>
+                        <div id="exprBlendRack" class="mt-2 space-y-1.5 bg-obsidian/70 border border-borderSci rounded-lg p-2 max-h-48 overflow-y-auto">
+                            <!-- Populated with 10 [0..1] channel sliders -->
+                        </div>
+                    </details>
+                </div>
+            </div>
+
             <!-- Latent Space Interpolation (Morphing / Breeding) -->
             <div class="p-3.5 border-b border-borderSci">
                 <div class="flex items-center justify-between mb-2">
@@ -626,6 +674,117 @@ ExoGenAPI.exportOBJ();</code></pre>
         let slotBVector = new Float32Array(120);
         let currentCitizenId = 'EXO-0001';
 
+        // 10-Channel Continuous Xenobiological Expression State (synchronized 1-to-1 with exogen/expressions.py)
+        const EXPRESSION_SPECS = [
+            { id: 'flare',   label: 'Coronal Flare',        cues: 'Wide orbital retraction, constricted pupil, flared naris/gills, fanned ears/frills, splayed oral rim, biolum surge' },
+            { id: 'coil',    label: 'Focal Narrowing',      cues: 'Taut horizontal lid squint, slit-focused pupil, lowered medial brow, forward-angled ears, stilled taut tendrils' },
+            { id: 'flush',   label: 'Vascular Flush',       cues: 'Subdermal ichor engorgement, dilated pupil, increased mucosal gloss, softened upper lid, warm throat expansion' },
+            { id: 'pallor',  label: 'Autonomic Torpor',     cues: 'Vasoconstrictive blanching, sunken retracted eyes, heavy hooded lids, pinched naris, deflated throat, drooped appendages' },
+            { id: 'gular',   label: 'Gular Inflation',      cues: 'Submandibular throat-sac expansion, flared neck gills, rounded/sealed oral chamber, slight upward head pitch' },
+            { id: 'bristle', label: 'Dermal Bristle',       cues: 'Pilomotor crest and malar micro-ridge erection, raised inner orbit, bared/taut oral margin, erect curling tendrils' },
+            { id: 'pinback', label: 'Recoil Pin-Back',      cues: 'Ears/frills pinned flat against skull, compressed nasal/midface bridge, protective squint, retracted chin/neck' },
+            { id: 'cant',    label: 'Asymmetric Cant',      cues: 'Hemifacial orienting: contralateral orbit widen vs. squint, asymmetric ear/nostril/commissure twitch, slight head roll' },
+            { id: 'trill',   label: 'Chromatophore Ripple', cues: 'Rounded luminous eyes with iris ring flare, concentric dermal banding boost, outward tendril/frill curl, lifted cheeks' },
+            { id: 'clench',  label: 'Mandibular Clench',    cues: 'Bulged masseter/temple musculature, compressed oral seam, lowered brow, flared naris, taut neck cords' },
+        ];
+
+        const EXPR_WEIGHTS = {
+            flare:   { lid_open: 0.88, eye_protrude: 0.62, pupil_dilate: -0.72, iris_flare: 0.45, brow_lower: -0.28, nostril_flare: 0.85, gill_flare: 0.82, mouth_splay: 0.72, mouth_open: 0.45, ear_flare: 0.92, tendril_curl: 0.55, pilomotor: 0.40, mottle_ripple: 0.45, biolum_surge: 0.75, head_pitch_deg: -1.8 },
+            coil:    { lid_squint: 0.86, eye_protrude: -0.15, pupil_dilate: -0.40, pupil_slit: 0.85, brow_lower: 0.65, nostril_flare: -0.35, mouth_pucker: 0.35, ear_flare: 0.42, tendril_curl: 0.30, wet_boost: -0.30, vascular_flush: -0.18, head_pitch_deg: -2.4 },
+            flush:   { lid_open: -0.30, pupil_dilate: 0.82, iris_flare: 0.25, cheek_lift: 0.32, nostril_flare: 0.28, gular_inflate: 0.32, mouth_open: 0.28, ear_flare: 0.18, tendril_curl: 0.22, vascular_flush: 0.95, wet_boost: 0.72, biolum_surge: 0.30, head_pitch_deg: 1.0 },
+            pallor:  { lid_open: -0.78, eye_protrude: -0.78, pupil_dilate: -0.25, brow_inner_up: 0.25, nostril_flare: -0.70, gill_flare: -0.45, gular_inflate: -0.65, jaw_drop: 0.18, mouth_pucker: 0.25, ear_flare: -0.68, tendril_curl: -0.82, vascular_flush: -0.92, wet_boost: -0.48, biolum_surge: -0.65, head_pitch_deg: 3.2 },
+            gular:   { lid_open: 0.22, pupil_dilate: 0.30, nostril_flare: 0.48, gill_flare: 0.88, gular_inflate: 1.00, jaw_drop: 0.42, mouth_pucker: 0.52, mouth_open: 0.35, ear_flare: 0.36, tendril_curl: 0.40, vascular_flush: 0.32, biolum_surge: 0.55, head_pitch_deg: -3.6 },
+            bristle: { lid_open: 0.38, lid_squint: 0.34, pupil_slit: 0.52, iris_flare: 0.38, brow_inner_up: 0.75, midface_scrunch: 0.42, nostril_flare: 0.52, gill_flare: 0.45, mouth_splay: 0.55, mouth_open: 0.30, ear_flare: 0.58, tendril_curl: 0.92, pilomotor: 1.00, mottle_ripple: 0.52, head_pitch_deg: -1.2 },
+            pinback: { lid_squint: 0.78, eye_protrude: -0.52, pupil_dilate: 0.35, brow_inner_up: 0.48, midface_scrunch: 0.88, nostril_flare: -0.55, gular_inflate: -0.40, jaw_drop: -0.45, mouth_pucker: 0.72, ear_flare: -0.98, tendril_curl: -0.55, pilomotor: 0.28, vascular_flush: -0.30, head_pitch_deg: 2.4 },
+            cant:    { asym_lid: 0.95, pupil_dilate: 0.18, pupil_slit: 0.32, brow_lower: 0.22, nostril_flare: 0.25, asym_ear: 0.95, mouth_splay: 0.20, tendril_curl: 0.28, mottle_ripple: 0.25, head_pitch_deg: -0.8, head_roll_deg: 4.2 },
+            trill:   { lid_open: 0.48, eye_protrude: 0.22, pupil_dilate: 0.76, iris_flare: 0.88, cheek_lift: 0.72, nostril_flare: 0.22, gill_flare: 0.35, gular_inflate: 0.24, mouth_splay: 0.38, ear_flare: 0.48, tendril_curl: 0.76, mottle_ripple: 0.92, wet_boost: 0.38, biolum_surge: 0.68, head_roll_deg: -1.8 },
+            clench:  { lid_squint: 0.58, pupil_dilate: -0.48, brow_lower: 0.88, midface_scrunch: 0.30, nostril_flare: 0.76, gill_flare: 0.30, jaw_clench: 1.00, jaw_drop: -0.35, mouth_pucker: 0.86, mouth_splay: -0.35, ear_flare: -0.38, tendril_curl: -0.25, pilomotor: 0.45, vascular_flush: 0.38, head_pitch_deg: 1.5 },
+        };
+
+        const EXPR_CHANNEL_KEYS = [
+            'lid_open', 'lid_squint', 'asym_lid', 'eye_protrude', 'pupil_dilate', 'pupil_slit', 'iris_flare',
+            'brow_lower', 'brow_inner_up', 'midface_scrunch', 'cheek_lift', 'nostril_flare', 'gill_flare',
+            'gular_inflate', 'jaw_clench', 'jaw_drop', 'mouth_splay', 'mouth_pucker', 'mouth_open',
+            'ear_flare', 'asym_ear', 'tendril_curl', 'pilomotor', 'vascular_flush', 'mottle_ripple',
+            'wet_boost', 'biolum_surge', 'head_pitch_deg', 'head_roll_deg',
+        ];
+
+        let expressionVector = new Float32Array(10);
+        let blindExprLabels = false;
+        let activeExprAnim = null;
+        let lastEyeExprSig = '0';
+
+        function normalizeExpressionInput(expr, intensity = 1.0) {
+            const out = new Float32Array(10);
+            if (!expr) return out;
+            const w = Math.max(0, Math.min(1, Number(intensity)));
+            if (typeof expr === 'string') {
+                const k = expr.trim().toLowerCase();
+                if (!k || k === 'neutral' || k === 'none') return out;
+                const idx = EXPRESSION_SPECS.findIndex(s => s.id === k);
+                if (idx >= 0) out[idx] = w;
+                return out;
+            }
+            if (Array.isArray(expr) || expr instanceof Float32Array) {
+                for (let i = 0; i < Math.min(10, expr.length); i++) {
+                    out[i] = Math.max(0, Math.min(1, (Number(expr[i]) || 0) * w));
+                }
+                return out;
+            }
+            if (typeof expr === 'object') {
+                EXPRESSION_SPECS.forEach((s, i) => {
+                    if (expr[s.id] !== undefined) {
+                        out[i] = Math.max(0, Math.min(1, (Number(expr[s.id]) || 0) * w));
+                    }
+                });
+            }
+            return out;
+        }
+
+        function computeExpressionChannels(eVec = expressionVector) {
+            const ch = {};
+            for (let k = 0; k < EXPR_CHANNEL_KEYS.length; k++) ch[EXPR_CHANNEL_KEYS[k]] = 0;
+            let maxE = 0;
+            for (let i = 0; i < 10; i++) if (eVec[i] > maxE) maxE = eVec[i];
+            if (maxE < 1e-5) {
+                ch._neutral = true;
+                return ch;
+            }
+            ch._neutral = false;
+            for (let i = 0; i < 10; i++) {
+                const rawE = Math.max(0, Math.min(1, eVec[i]));
+                if (rawE < 1e-5) continue;
+                const eff = 0.38 * rawE + 0.62 * Math.pow(rawE, 1.25);
+                const wMap = EXPR_WEIGHTS[EXPRESSION_SPECS[i].id];
+                for (const key in wMap) {
+                    ch[key] += eff * wMap[key];
+                }
+            }
+            const normTanh = Math.tanh(1.08);
+            for (let k = 0; k < EXPR_CHANNEL_KEYS.length; k++) {
+                const key = EXPR_CHANNEL_KEYS[k];
+                if (key.endsWith('_deg')) {
+                    ch[key] = Math.max(-8, Math.min(8, ch[key]));
+                } else {
+                    ch[key] = Math.tanh(ch[key] * 1.08) / normTanh;
+                }
+            }
+            return ch;
+        }
+
+        function expressionEnvelopeSample(u, mode = 'pulse') {
+            const sstep = (a, b, x) => {
+                const t = Math.max(0, Math.min(1, (x - a) / Math.max(1e-6, b - a)));
+                return t * t * (3 - 2 * t);
+            };
+            if (mode === 'ramp') return sstep(0, 0.72, u);
+            const t1 = 0.28, t2 = 0.62;
+            const rise = sstep(0, t1, u);
+            const fall = 1 - sstep(t2, 1.0, u);
+            const settle = 1 + 0.035 * Math.exp(-Math.pow((u - t1) / 0.08, 2)) * Math.sin((u - t1) * 28.0);
+            return Math.max(0, Math.min(1, rise * fall * settle));
+        }
+
         // =========================================================================
         // 2. DETERMINISTIC PRNG & SPECIES ARCHETYPES
         // =========================================================================
@@ -933,11 +1092,20 @@ ExoGenAPI.exportOBJ();</code></pre>
             renderer.setSize(w, h);
         }
 
-        // Procedural High-Detail Alien Eye Texture
-        function createEyeTexture(slitRatio, irisLum, scleraDark, faceting) {
+        // Procedural High-Detail Alien Eye Texture (with continuous autonomic pupil dilation, slit & iris flare)
+        function createEyeTexture(slitRatio, irisLum, scleraDark, faceting, exCh = null) {
             const c = document.createElement('canvas');
             c.width = 256; c.height = 256;
             const ctx = c.getContext('2d');
+
+            let effSlit = slitRatio;
+            let effIrisLum = irisLum;
+            let pupilScale = 1.0;
+            if (exCh && !exCh._neutral) {
+                effSlit = Math.max(0, Math.min(1, effSlit + Math.max(0, exCh.pupil_slit) * 0.52));
+                effIrisLum = Math.max(0, Math.min(1, effIrisLum + Math.max(0, exCh.iris_flare) * 0.32));
+                pupilScale = Math.max(0.44, Math.min(1.50, 1.0 + 0.46 * exCh.pupil_dilate));
+            }
 
             // Sclera base
             const sc = Math.round(14 + (1 - scleraDark) * 140);
@@ -948,7 +1116,7 @@ ExoGenAPI.exportOBJ();</code></pre>
             // Iris gradient (monotonic non-wrapping hue scale matching bioluminescence)
             const irisGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 78);
             const hue = ((latentVector[106] + 1) * 0.5) * 315;
-            const lum = Math.round(28 + irisLum * 48);
+            const lum = Math.round(28 + effIrisLum * 48);
             irisGrad.addColorStop(0, `hsl(${hue}, 90%, ${Math.min(88, lum + 25)}%)`);
             irisGrad.addColorStop(0.55, `hsl(${(hue + 25) % 360}, 80%, ${lum}%)`);
             irisGrad.addColorStop(0.88, `hsl(${hue}, 70%, 14%)`);
@@ -983,9 +1151,9 @@ ExoGenAPI.exportOBJ();</code></pre>
                 }
             }
 
-            // Pupil (round to vertical reptilian slit)
-            const pupilW = Math.max(6, 32 * (1 - slitRatio * 0.82));
-            const pupilH = 34 + slitRatio * 28;
+            // Pupil (round to vertical reptilian slit, scaled by autonomic dilation/constriction)
+            const pupilW = Math.max(4.5, 32 * (1 - effSlit * 0.82)) * pupilScale;
+            const pupilH = (34 + effSlit * 28) * pupilScale;
             ctx.fillStyle = '#020408';
             ctx.beginPath();
             ctx.ellipse(cx, cy, pupilW, pupilH, 0, 0, Math.PI * 2);
@@ -997,10 +1165,11 @@ ExoGenAPI.exportOBJ();</code></pre>
         }
 
         // =========================================================================
-        // 4. 120D MORPHING SOLVER (Real-Time Vertex & Appendage Sculpting)
+        // 4. 120D + 10-EXPRESSION MORPHING SOLVER (Real-Time Vertex & Appendage Sculpting)
         // =========================================================================
-        function updateHeadGeometry() {
+        function updateHeadGeometry(skipAppendageGeo = false) {
             const v = latentVector;
+            const ex = computeExpressionChannels(expressionVector);
             const posAttr = headGeo.attributes.position;
             const count = posAttr.count;
 
@@ -1264,19 +1433,115 @@ ExoGenAPI.exportOBJ();</code></pre>
 
                 x += skullAsym * 0.03 * Math.sin(ny * 3.5);
 
+                // --- 10-State Continuous Xenobiological Expression Rigging ---
+                if (!ex._neutral) {
+                    const sgn = nx >= 0 ? 1 : -1;
+                    if (Math.abs(ex.gular_inflate) > 1e-4) {
+                        const gZone = gaussian2D(absX, ny, 0.0, -0.58, 0.24, 0.16) * Math.max(0, nz + 0.15);
+                        const gLat = gaussian2D(absX, ny, 0.28, -0.58, 0.18, 0.15) * (0.4 + 0.6 * frontMask);
+                        z += gZone * ex.gular_inflate * 0.145;
+                        y -= gZone * Math.max(0, ex.gular_inflate) * 0.048;
+                        x += sgn * gLat * ex.gular_inflate * 0.062;
+                    }
+                    if (Math.abs(ex.gill_flare) > 1e-4) {
+                        const nkGill = gaussian2D(absX, ny, 0.40, -0.62, 0.18, 0.14) * (0.35 + 0.65 * frontMask);
+                        const ckGill = gaussian2D(absX, ny, 0.38, -0.18, 0.11, 0.11) * frontMask;
+                        x += sgn * (nkGill * 0.048 + ckGill * 0.024) * ex.gill_flare;
+                        z += (nkGill + ckGill) * Math.sin(ny * 56.0) * Math.max(0, ex.gill_flare) * 0.018;
+                    }
+                    if (Math.abs(ex.jaw_clench) > 1e-4) {
+                        const mass = gaussian2D(absX, ny, 0.50, -0.32, 0.15, 0.13) * (0.35 + 0.65 * frontMask);
+                        const temp = gaussian2D(absX, ny, 0.60, 0.22, 0.14, 0.14) * (0.35 + 0.65 * frontMask);
+                        x += sgn * (mass * 0.052 + temp * 0.030) * ex.jaw_clench;
+                        z += mass * 0.022 * ex.jaw_clench;
+                    }
+                    if (Math.abs(ex.jaw_drop) > 1e-4 && frontMask > 0.1) {
+                        const jawM = gaussian2D(absX, ny, 0.0, -0.48, 0.28, 0.13) * frontMask;
+                        y -= jawM * ex.jaw_drop * 0.055;
+                        z -= jawM * Math.max(0, -ex.jaw_drop) * 0.036;
+                    }
+                    if (ex.pilomotor > 1e-4) {
+                        const crM = (ny > 0.08 ? Math.min(1, (ny - 0.08) / 0.34) : 0) * (0.55 + 0.45 * Math.exp(-Math.pow(absX / 0.26, 2)));
+                        const mlM = gaussian2D(absX, ny, 0.42, -0.04, 0.16, 0.10) * frontMask;
+                        const wP = Math.pow(Math.cos(ny * 28.0 + absX * 10.0) * 0.5 + 0.5, 3);
+                        const br = ex.pilomotor * (crM * 0.024 + mlM * 0.022) * (0.35 + 0.65 * wP);
+                        x += nx * br; y += ny * br * 0.75; z += nz * br;
+                    }
+                    if (frontMask > 0.12) {
+                        const topEy = secEyeActive > 0.25 ? eyeY + 0.18 : eyeY;
+                        if (Math.abs(ex.brow_lower) > 1e-4) {
+                            const bBand = gaussian2D(absX, ny, eyeX * 0.85, topEy + 0.12, 0.22, 0.065) * frontMask;
+                            const glab = gaussian2D(absX, ny, 0.0, topEy + 0.09, 0.035, 0.055) * frontMask;
+                            y -= bBand * ex.brow_lower * 0.038;
+                            z += bBand * ex.brow_lower * 0.032 - glab * Math.max(0, ex.brow_lower) * 0.028;
+                        }
+                        if (Math.abs(ex.brow_inner_up) > 1e-4) {
+                            const inB = gaussian2D(absX, ny, eyeX * 0.42, topEy + 0.13, 0.11, 0.065) * frontMask;
+                            y += inB * ex.brow_inner_up * 0.040;
+                            z += inB * ex.brow_inner_up * 0.018;
+                        }
+                        if (Math.abs(ex.asym_lid) > 1e-4) {
+                            const hB = gaussian2D(absX, ny, eyeX * 0.88, topEy + 0.12, 0.18, 0.065) * frontMask * sgn;
+                            y += hB * ex.asym_lid * 0.034;
+                        }
+                        const locOpen = ex.lid_open - 0.75 * ex.lid_squint + 0.62 * ex.asym_lid * sgn;
+                        if (Math.abs(locOpen) > 1e-4) {
+                            const lidRim = gaussian2D(absX, ny, eyeX * 0.86, eyeY - 0.06, 0.13, 0.045) * frontMask;
+                            y -= lidRim * locOpen * 0.026;
+                            z -= lidRim * locOpen * 0.018;
+                        }
+                        if (Math.abs(ex.midface_scrunch) > 1e-4) {
+                            const mf = gaussian2D(absX, ny, 0.12, -0.05, 0.20, 0.11) * frontMask;
+                            y += mf * ex.midface_scrunch * 0.038;
+                            z += mf * ex.midface_scrunch * 0.016 + Math.sin(ny * 62.0) * gaussian2D(absX, ny, 0.0, 0.02, 0.08, 0.07) * frontMask * Math.max(0, ex.midface_scrunch) * 0.014;
+                        }
+                        if (Math.abs(ex.cheek_lift) > 1e-4) {
+                            const chM = gaussian2D(absX, ny, 0.36, -0.06, 0.16, 0.11) * frontMask;
+                            y += chM * ex.cheek_lift * 0.034;
+                            z += chM * ex.cheek_lift * 0.028;
+                        }
+                        if (Math.abs(ex.nostril_flare) > 1e-4) {
+                            const nTipY = -0.15 - noseLen * 0.065;
+                            const wX = 0.085 + nostrilFlare * 0.045 + nostrilW * 0.025;
+                            const nw = gaussian2D(absX, ny, wX, nTipY - 0.015, 0.045, 0.038) * frontMask;
+                            const npit = gaussian2D(absX, ny, wX * 0.76, nTipY - 0.032, 0.030, 0.024) * frontMask;
+                            x += sgn * nw * ex.nostril_flare * 0.030;
+                            z += nw * ex.nostril_flare * 0.020 - npit * ex.nostril_flare * 0.030;
+                        }
+                        if (Math.abs(ex.mouth_splay) + Math.abs(ex.mouth_pucker) + Math.abs(ex.mouth_open) + Math.abs(ex.asym_ear) > 1e-4) {
+                            const mSpan = 0.17 + mouthW * 0.085;
+                            const mCy = -0.36 + Math.pow(absX / Math.max(0.1, mSpan), 2) * mouthSlant * 0.065;
+                            const comm = gaussian2D(absX, ny, mSpan * 0.92, mCy, 0.065, 0.045) * frontMask;
+                            const cent = gaussian2D(absX, ny, 0.0, mCy, mSpan * 0.75, 0.048) * frontMask;
+                            const ulB = gaussian2D(absX, ny, 0.0, mCy + 0.022, mSpan, 0.024) * frontMask;
+                            const llB = gaussian2D(absX, ny, 0.0, mCy - 0.026, mSpan * 0.88, 0.026) * frontMask;
+                            const fiss = gaussian2D(absX, ny, 0.0, mCy - 0.002, mSpan * 0.92, 0.016) * frontMask;
+                            x += sgn * comm * (ex.mouth_splay * 0.044 - ex.mouth_pucker * 0.038);
+                            z += cent * (ex.mouth_pucker * 0.032 - ex.mouth_splay * 0.014) - fiss * Math.max(0, ex.mouth_open) * 0.062;
+                            y += ulB * Math.max(0, ex.mouth_open) * 0.024 - llB * Math.max(0, ex.mouth_open) * 0.030;
+                            if (Math.abs(ex.asym_ear) > 1e-4) {
+                                y += comm * sgn * ex.asym_ear * 0.022;
+                            }
+                        }
+                    }
+                }
+
                 posAttr.setXYZ(i, x, y, z);
             }
 
             posAttr.needsUpdate = true;
             headGeo.computeVertexNormals();
 
-            // Update Eye Positions & Scales
+            // Update Eye Positions & Scales (including expression aperture & proptosis/retraction)
             const eyeScale = 0.88 + eyeSize * 0.32;
-            const eyeZ = 0.67 + v[28] * 0.07 - orbDepth * 0.04;
+            const protZ = ex._neutral ? 0 : ex.eye_protrude * 0.032;
+            const eyeZ = 0.67 + v[28] * 0.07 - orbDepth * 0.04 + protZ;
             primaryEyes.forEach((eye, idx) => {
                 const side = idx === 0 ? -1 : 1;
+                const locOpen = ex._neutral ? 0 : (ex.lid_open - 0.75 * ex.lid_squint + 0.62 * ex.asym_lid * side);
+                const apY = Math.max(0.50, Math.min(1.36, 1.0 + 0.34 * locOpen));
                 eye.position.set(side * (eyeX * 0.82), eyeY * 1.05, eyeZ);
-                eye.scale.set(eyeScale * 1.15, eyeScale * 0.85, eyeScale);
+                eye.scale.set(eyeScale * 1.15, eyeScale * 0.85 * apY, eyeScale);
                 eye.rotation.set(0, side * 0.16, side * eyeSlant * 0.35);
             });
 
@@ -1284,9 +1549,11 @@ ExoGenAPI.exportOBJ();</code></pre>
                 const side = idx === 0 ? -1 : 1;
                 if (secEyeActive > 0.12) {
                     eye.visible = true;
+                    const locOpen = ex._neutral ? 0 : (ex.lid_open - 0.75 * ex.lid_squint + 0.62 * ex.asym_lid * side);
+                    const apY = Math.max(0.52, Math.min(1.34, 1.0 + 0.32 * locOpen));
                     const s = eyeScale * 0.78 * Math.min(1, secEyeActive * 1.2);
                     eye.position.set(side * (eyeX * 0.88), (eyeY + 0.18) * 1.05, eyeZ - 0.04);
-                    eye.scale.set(s * 1.15, s * 0.8, s);
+                    eye.scale.set(s * 1.15, s * 0.8 * apY, s);
                     eye.rotation.set(-0.08, side * 0.18, side * eyeSlant * 0.3);
                 } else {
                     eye.visible = false;
@@ -1295,15 +1562,19 @@ ExoGenAPI.exportOBJ();</code></pre>
 
             if (tertEye > 0.3) {
                 tertiaryEye.visible = true;
+                const locOpen = ex._neutral ? 0 : (ex.lid_open - 0.70 * ex.lid_squint);
+                const apY = Math.max(0.54, Math.min(1.32, 1.0 + 0.30 * locOpen));
                 const s = (tertEye - 0.25) * 0.85;
-                tertiaryEye.position.set(0, 0.36, 0.72);
-                tertiaryEye.scale.set(s * 1.1, s * 0.75, s);
+                tertiaryEye.position.set(0, 0.36, 0.72 + protZ * 0.8);
+                tertiaryEye.scale.set(s * 1.1, s * 0.75 * apY, s);
             } else {
                 tertiaryEye.visible = false;
             }
 
-            // Update Procedural Appendages (Sculpted Ears, Horns, Jaw Tendrils)
-            rebuildAppendages();
+            if (!skipAppendageGeo) {
+                rebuildAppendages();
+            }
+            applyExpressionAppendagePose(ex);
         }
 
         function clearMeshList(list) {
@@ -1369,8 +1640,10 @@ ExoGenAPI.exportOBJ();</code></pre>
                     const mesh = new THREE.Mesh(earGeo, headMat);
                     const headHalfW = 0.72 + v[3] * 0.11;
                     mesh.position.set(side * headHalfW, 0.02 + earHeight, -0.05);
-                    mesh.rotation.y = side * (-0.52 + earFlare * 0.36);
-                    mesh.rotation.z = side * (0.08 + pointiness * 0.08);
+                    const baseRy = side * (-0.52 + earFlare * 0.36);
+                    const baseRz = side * (0.08 + pointiness * 0.08);
+                    mesh.rotation.set(0, baseRy, baseRz);
+                    mesh.userData = { side, baseRy, baseRz };
                     headGroup.add(mesh);
                     finMeshes.push(mesh);
                 });
@@ -1464,8 +1737,77 @@ ExoGenAPI.exportOBJ();</code></pre>
                             new THREE.Vector3(side * (0.64 + p * 0.12), yStart - tendrilLen * 1.05, zStart - 0.02)
                         ];
                         buildTaperedTube(pts, 16, 0.032, 8, 0.92, headMat, tendrilMeshes);
+                        tendrilMeshes[tendrilMeshes.length - 1].userData = { side, pair: p };
                     });
                 }
+            }
+        }
+
+        function applyExpressionAppendagePose(ex = computeExpressionChannels(expressionVector)) {
+            finMeshes.forEach(mesh => {
+                const { side = 1, baseRy = 0, baseRz = 0 } = mesh.userData || {};
+                if (ex._neutral) {
+                    mesh.rotation.set(0, baseRy, baseRz);
+                } else {
+                    const ef = ex.ear_flare + 0.55 * ex.asym_ear * side;
+                    mesh.rotation.set(-ef * 0.08, baseRy + side * ef * 0.44, baseRz + side * ef * 0.16);
+                }
+            });
+            tendrilMeshes.forEach(mesh => {
+                const { side = 1 } = mesh.userData || {};
+                if (ex._neutral) {
+                    mesh.rotation.set(0, 0, 0);
+                } else {
+                    const tc = ex.tendril_curl;
+                    mesh.rotation.set(-tc * 0.18, side * tc * 0.10, side * tc * 0.22);
+                }
+            });
+        }
+
+        function applyFastAutonomicMaterial(ex = computeExpressionChannels(expressionVector)) {
+            if (!headMat) return;
+            const v = latentVector;
+            const poreRough = (v[79] + 1) * 0.5;
+            const scaleDens = (v[75] + 1) * 0.5;
+            const scarRelief = (v[81] + 1) * 0.5;
+            const wetBase = (v[84] + 1) * 0.5;
+            const clearBase = Math.max(0.05, (v[88] + 1) * 0.48);
+            const biolumBase = Math.max(0, (v[105] + 0.15) / 1.15);
+
+            const vf = ex._neutral ? 0 : ex.vascular_flush;
+            const wb = ex._neutral ? 0 : ex.wet_boost;
+            const pm = ex._neutral ? 0 : Math.max(0, ex.pilomotor);
+            const bs = ex._neutral ? 0 : ex.biolum_surge;
+
+            const wetEff = Math.max(0, Math.min(1, wetBase + wb * 0.34));
+            headMat.roughness = Math.max(0.09, 0.72 - wetEff * 0.52 + poreRough * 0.16);
+            headMat.clearcoat = Math.max(0, Math.min(1, clearBase + Math.max(0, wb) * 0.28));
+            headMat.bumpScale = 0.015 + (scaleDens * 0.025 + poreRough * 0.015 + scarRelief * 0.014) + pm * 0.016;
+            const biolumEff = Math.max(0, biolumBase * (1 + 0.65 * bs) + (biolumBase > 0.04 ? Math.max(0, bs) * 0.18 : 0));
+            headMat.emissiveIntensity = biolumEff * 1.15;
+
+            if (Math.abs(vf) < 1e-4) {
+                headMat.color.setRGB(1, 1, 1);
+            } else if (vf > 0) {
+                headMat.color.setRGB(1 + vf * 0.10, 1 - vf * 0.05, 1 - vf * 0.04);
+            } else {
+                const p = -vf;
+                headMat.color.setRGB(1 - p * 0.08, 1 - p * 0.04, 1 + p * 0.04);
+            }
+
+            const sig = ex._neutral
+                ? '0'
+                : `${Math.round(ex.pupil_dilate * 40)}:${Math.round(ex.pupil_slit * 40)}:${Math.round(ex.iris_flare * 40)}`;
+            if (sig !== lastEyeExprSig) {
+                lastEyeExprSig = sig;
+                const newEyeTex = createEyeTexture((v[21] + 1) * 0.5, (v[22] + 1) * 0.5, (v[23] + 1) * 0.5, (v[27] + 1) * 0.5, ex);
+                [...primaryEyes, ...secondaryEyes, tertiaryEye].forEach(e => {
+                    if (!e) return;
+                    e.material.map = newEyeTex;
+                    e.material.needsUpdate = true;
+                });
+                if (eyeTex) eyeTex.dispose();
+                eyeTex = newEyeTex;
             }
         }
 
@@ -1483,38 +1825,45 @@ ExoGenAPI.exportOBJ();</code></pre>
 
         function regeneratePBRTextures() {
             const v = latentVector;
+            const ex = computeExpressionChannels(expressionVector);
+            const vf = ex._neutral ? 0 : ex.vascular_flush;
+            const mr = ex._neutral ? 0 : Math.max(0, ex.mottle_ripple);
+            const wb = ex._neutral ? 0 : ex.wet_boost;
+            const pm = ex._neutral ? 0 : Math.max(0, ex.pilomotor);
+            const bs = ex._neutral ? 0 : ex.biolum_surge;
             const W = TEX_SIZE, H = TEX_SIZE;
 
             // Pigmentation parameters (90-104) — Monotonic non-wrapping hue scale (0°..315°)
             const undertoneShift = v[101] * 18; // Warm/Cool undertone shift
             const baseHue = ((((v[90] + 1) * 0.5) * 315) + undertoneShift + 360) % 360;
-            const baseSat = Math.max(8, Math.min(84, 36 + v[91] * 32));
-            const baseLum = Math.max(14, Math.min(72, 36 + v[92] * 22 - v[104] * 14));
+            const baseSat = Math.max(4, Math.min(92, (36 + v[91] * 32) * (1 + 0.32 * vf)));
+            const baseLum = Math.max(10, Math.min(78, 36 + v[92] * 22 - v[104] * 14 - Math.max(0, vf) * 3.5 + Math.max(0, -vf) * 3.0));
             const mottleHue = (baseHue + v[93] * 95 + 360) % 360;
-            const mottleContrast = (v[94] + 1) * 0.5;
+            const mottleContrast = Math.min(1, (v[94] + 1) * 0.5 + mr * 0.36);
             const spotDensity = (v[95] + 1) * 0.5;
             const dvGrad = v[96];
-            const orbShadow = (v[97] + 1) * 0.5;
+            const orbShadow = Math.min(1, (v[97] + 1) * 0.5 + Math.max(0, -vf) * 0.38);
             const lipPigment = (v[98] + 1) * 0.5;
             const chitinDark = (v[100] + 1) * 0.5;
-            const stripeFreq = (v[102] + 1) * 0.5;
+            const stripeFreq = Math.min(1, (v[102] + 1) * 0.5 + mr * 0.25);
             const camoNoise = (v[103] + 1) * 0.5;
 
             // Epidermal parameters (75-89)
             const scaleDens = (v[75] + 1) * 0.5;
-            const veinAmt = (v[78] + 1) * 0.5;
+            const veinAmt = Math.min(1, (v[78] + 1) * 0.5 + Math.max(0, vf) * 0.28);
             const poreRough = (v[79] + 1) * 0.5;
             const noduleScat = (v[80] + 1) * 0.5;
             const scarRelief = (v[81] + 1) * 0.5;
             const wrinkleFreq = (v[83] + 1) * 0.5;
-            const wetSpec = (v[84] + 1) * 0.5;
+            const wetSpec = Math.max(0, Math.min(1, (v[84] + 1) * 0.5 + wb * 0.34));
             const iridSheen = Math.max(0, (v[85] + 0.3) / 1.3);
             const metallic = Math.max(0, (v[86] + 0.2) * 0.45);
-            const sssWarmth = (v[87] + 1) * 0.5;
-            const clearcoat = Math.max(0.05, (v[88] + 1) * 0.48);
+            const sssWarmth = Math.max(0, Math.min(1.25, (v[87] + 1) * 0.5 + vf * 0.55));
+            const clearcoat = Math.max(0.05, Math.min(1, (v[88] + 1) * 0.48 + Math.max(0, wb) * 0.28));
 
             // Bioluminescence parameters (105-110) — Monotonic non-wrapping hue scale (0°..315°)
-            const biolumInt = Math.max(0, (v[105] + 0.15) / 1.15);
+            const rawBiolum = Math.max(0, (v[105] + 0.15) / 1.15);
+            const biolumInt = rawBiolum > 0.02 ? Math.max(0, Math.min(1.35, rawBiolum * (1 + 0.65 * bs) + Math.max(0, bs) * 0.22)) : 0;
             const biolumHue = ((v[106] + 1) * 0.5) * 315;
             const glyphDens = (v[107] + 1) * 0.5;
             const cheekLines = (v[108] + 1) * 0.5;
@@ -1777,11 +2126,15 @@ ExoGenAPI.exportOBJ();</code></pre>
             if (headMat.sheen !== undefined) {
                 headMat.sheen = new THREE.Color().setHSL((baseHue + 130) % 360 / 360, 0.85, 0.62 * iridSheen);
             }
-            headMat.bumpScale = 0.015 + (scaleDens * 0.025 + poreRough * 0.015 + scarRelief * 0.014);
+            headMat.bumpScale = 0.015 + (scaleDens * 0.025 + poreRough * 0.015 + scarRelief * 0.014) + pm * 0.016;
             headMat.emissiveIntensity = biolumInt * 1.15;
+            headMat.color.setRGB(1, 1, 1);
 
             // Update Eye Texture
-            const newEyeTex = createEyeTexture((v[21] + 1) * 0.5, (v[22] + 1) * 0.5, (v[23] + 1) * 0.5, (v[27] + 1) * 0.5);
+            lastEyeExprSig = ex._neutral
+                ? '0'
+                : `${Math.round(ex.pupil_dilate * 40)}:${Math.round(ex.pupil_slit * 40)}:${Math.round(ex.iris_flare * 40)}`;
+            const newEyeTex = createEyeTexture((v[21] + 1) * 0.5, (v[22] + 1) * 0.5, (v[23] + 1) * 0.5, (v[27] + 1) * 0.5, ex);
             [...primaryEyes, ...secondaryEyes, tertiaryEye].forEach(e => {
                 if (!e) return;
                 e.material.map = newEyeTex;
@@ -1888,6 +2241,211 @@ ExoGenAPI.exportOBJ();</code></pre>
             }
             document.getElementById('metricNorm').textContent = Math.sqrt(sumSq).toFixed(3);
             document.getElementById('telemetryReadout').textContent = `[${parts.join(', ')}]`;
+        }
+
+        const exprBlendSliders = new Array(10);
+        const exprBlendLabels = new Array(10);
+
+        function formatExprOptionLabel(idx) {
+            const sp = EXPRESSION_SPECS[idx];
+            const num = String(idx + 1).padStart(2, '0');
+            return blindExprLabels ? `State ${num}` : `${num} · ${sp.label} (${sp.id})`;
+        }
+
+        function refreshExprLabelsUI() {
+            const sel = document.getElementById('exprSelect');
+            if (!sel) return;
+            const prevVal = sel.value || 'flare';
+            sel.innerHTML = '';
+            EXPRESSION_SPECS.forEach((sp, i) => {
+                const opt = document.createElement('option');
+                opt.value = sp.id;
+                opt.textContent = formatExprOptionLabel(i);
+                sel.appendChild(opt);
+            });
+            sel.value = prevVal;
+
+            document.querySelectorAll('.expr-blend-name').forEach((el, i) => {
+                el.textContent = blindExprLabels
+                    ? `State ${String(i + 1).padStart(2, '0')}`
+                    : `${String(i + 1).padStart(2, '0')} ${EXPRESSION_SPECS[i].id}`;
+            });
+            const btn = document.getElementById('btnBlindExpr');
+            if (btn) {
+                btn.textContent = blindExprLabels ? 'Labels: BLIND' : 'Labels: ON';
+                btn.classList.toggle('text-amberGlow', blindExprLabels);
+            }
+            syncExpressionUI();
+        }
+
+        function syncExpressionUI() {
+            const sel = document.getElementById('exprSelect');
+            const slider = document.getElementById('exprIntensitySlider');
+            const valLbl = document.getElementById('exprIntensityLabel');
+            const cueBox = document.getElementById('exprCueReadout');
+            if (!sel || !slider) return;
+
+            let domIdx = EXPRESSION_SPECS.findIndex(s => s.id === sel.value);
+            if (domIdx < 0) domIdx = 0;
+
+            let activeCount = 0;
+            let bestIdx = domIdx;
+            let bestVal = expressionVector[domIdx];
+            for (let i = 0; i < 10; i++) {
+                if (exprBlendSliders[i]) {
+                    exprBlendSliders[i].value = Math.round(expressionVector[i] * 100);
+                    exprBlendLabels[i].textContent = expressionVector[i].toFixed(2);
+                }
+                if (expressionVector[i] > 0.005) activeCount++;
+                if (expressionVector[i] > bestVal + 1e-4) {
+                    bestVal = expressionVector[i];
+                    bestIdx = i;
+                }
+            }
+            if (activeCount === 1 && bestIdx !== domIdx) {
+                domIdx = bestIdx;
+                sel.value = EXPRESSION_SPECS[domIdx].id;
+            }
+            const curVal = expressionVector[domIdx];
+            slider.value = Math.round(curVal * 100);
+            valLbl.textContent = curVal.toFixed(2);
+
+            if (activeCount === 0) {
+                cueBox.textContent = 'Neutral baseline (identity only, 0.00 across all 10 states).';
+            } else if (blindExprLabels) {
+                cueBox.textContent = activeCount > 1
+                    ? `Blended display active (${activeCount} states, peak ${bestVal.toFixed(2)}).`
+                    : `State ${String(domIdx + 1).padStart(2, '0')} active at ${curVal.toFixed(2)} intensity.`;
+            } else if (activeCount > 1) {
+                const summary = EXPRESSION_SPECS
+                    .map((s, i) => expressionVector[i] > 0.01 ? `${s.id}:${expressionVector[i].toFixed(2)}` : null)
+                    .filter(Boolean)
+                    .join(' + ');
+                cueBox.textContent = `Blend [${summary}] — ${EXPRESSION_SPECS[bestIdx].cues}`;
+            } else {
+                cueBox.textContent = EXPRESSION_SPECS[domIdx].cues;
+            }
+        }
+
+        function setExpressionState(eVec, { fastFrame = false, syncUI = true } = {}) {
+            for (let i = 0; i < 10; i++) {
+                expressionVector[i] = Math.max(0, Math.min(1, Number(eVec[i]) || 0));
+            }
+            updateHeadGeometry(fastFrame);
+            applyFastAutonomicMaterial();
+            if (!fastFrame) {
+                scheduleTextureUpdate(false);
+            }
+            if (syncUI) {
+                syncExpressionUI();
+            }
+        }
+
+        function cancelActiveExprTransition() {
+            if (activeExprAnim) {
+                activeExprAnim.cancelled = true;
+                if (activeExprAnim.resolve) activeExprAnim.resolve({ cancelled: true });
+                activeExprAnim = null;
+            }
+        }
+
+        function transitionExpression(targetExpr, opts = {}) {
+            cancelActiveExprTransition();
+            const peak = opts.intensity !== undefined ? Number(opts.intensity) : 0.85;
+            const targetVec = normalizeExpressionInput(targetExpr, peak);
+            const startVec = new Float32Array(expressionVector);
+            const returnNeutral = opts.returnNeutral !== false;
+            const onsetMs = Math.max(40, Number(opts.onsetMs ?? 380));
+            const holdMs = Math.max(0, Number(opts.holdMs ?? (returnNeutral ? 620 : 0)));
+            const releaseMs = returnNeutral ? Math.max(60, Number(opts.releaseMs ?? 480)) : 0;
+            const totalMs = onsetMs + holdMs + releaseMs;
+
+            return new Promise((resolve) => {
+                activeExprAnim = {
+                    startMs: performance.now(),
+                    onsetMs,
+                    holdMs,
+                    releaseMs,
+                    totalMs,
+                    startVec,
+                    targetVec,
+                    returnNeutral,
+                    cancelled: false,
+                    resolve,
+                };
+            });
+        }
+
+        function buildExpressionControls() {
+            const sel = document.getElementById('exprSelect');
+            const slider = document.getElementById('exprIntensitySlider');
+            const rack = document.getElementById('exprBlendRack');
+            if (!sel || !slider || !rack) return;
+
+            rack.innerHTML = '';
+            EXPRESSION_SPECS.forEach((sp, i) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center gap-2 text-[10px] font-mono';
+                row.innerHTML = `
+                    <span class="expr-blend-name text-slate-300 w-20 truncate">${String(i + 1).padStart(2, '0')} ${sp.id}</span>
+                    <input type="range" min="0" max="100" value="0" class="flex-1 exo-slider" aria-label="${sp.label}">
+                    <span class="text-amberGlow w-8 text-right">0.00</span>
+                `;
+                const inp = row.querySelector('input');
+                const lbl = row.querySelector('span:last-child');
+                exprBlendSliders[i] = inp;
+                exprBlendLabels[i] = lbl;
+                inp.addEventListener('input', (e) => {
+                    cancelActiveExprTransition();
+                    const next = new Float32Array(expressionVector);
+                    next[i] = parseFloat(e.target.value) / 100;
+                    sel.value = sp.id;
+                    setExpressionState(next, { fastFrame: true, syncUI: true });
+                });
+                inp.addEventListener('change', () => scheduleTextureUpdate(true));
+                rack.appendChild(row);
+            });
+
+            refreshExprLabelsUI();
+
+            sel.addEventListener('change', () => {
+                cancelActiveExprTransition();
+                const curW = parseFloat(slider.value) / 100;
+                const w = curW > 0.01 ? curW : 0.0;
+                const next = new Float32Array(10);
+                const idx = EXPRESSION_SPECS.findIndex(s => s.id === sel.value);
+                if (idx >= 0) next[idx] = w;
+                setExpressionState(next, { fastFrame: false, syncUI: true });
+            });
+
+            slider.addEventListener('input', (e) => {
+                cancelActiveExprTransition();
+                const w = parseFloat(e.target.value) / 100;
+                const next = new Float32Array(10);
+                const idx = EXPRESSION_SPECS.findIndex(s => s.id === sel.value);
+                if (idx >= 0) next[idx] = w;
+                setExpressionState(next, { fastFrame: true, syncUI: true });
+            });
+            slider.addEventListener('change', () => scheduleTextureUpdate(true));
+
+            document.getElementById('btnPlayExprPulse').addEventListener('click', () => {
+                const exprId = sel.value || 'flare';
+                const sliderVal = parseFloat(slider.value) / 100;
+                const peak = sliderVal > 0.08 ? sliderVal : 0.85;
+                expressionVector.fill(0);
+                transitionExpression(exprId, { intensity: peak, onsetMs: 380, holdMs: 650, releaseMs: 500, returnNeutral: true });
+            });
+
+            document.getElementById('btnResetExpr').addEventListener('click', () => {
+                cancelActiveExprTransition();
+                setExpressionState(new Float32Array(10), { fastFrame: false, syncUI: true });
+                scheduleTextureUpdate(true);
+            });
+
+            document.getElementById('btnBlindExpr').addEventListener('click', () => {
+                blindExprLabels = !blindExprLabels;
+                refreshExprLabelsUI();
+            });
         }
 
         function buildArchetypeButtons() {
@@ -2823,8 +3381,10 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
                 const seedPrefix = opts.seed !== undefined ? String(opts.seed) : `batch-${Date.now()}`;
                 const defaultYaw = Number(opts.yawDeg || 0);
                 const defaultPitch = opts.pitchDeg !== undefined ? Number(opts.pitchDeg) : 1.0;
+                const defaultExpr = opts.expression !== undefined ? normalizeExpressionInput(opts.expression, opts.intensity ?? 1.0) : null;
 
                 const savedVec = new Float32Array(latentVector);
+                const savedExpr = new Float32Array(expressionVector);
                 const savedRot = { x: headGroup.rotation.x, y: headGroup.rotation.y, z: headGroup.rotation.z };
                 const savedPosY = headGroup.position.y;
                 const savedCamZ = camera.position.z;
@@ -2840,18 +3400,22 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
                         const v = district === 'cohort'
                             ? generateSameSpeciesIndividual(opts.baseVector || savedVec, `${seedPrefix}-${i}`)
                             : generateSeededVector(`${seedPrefix}-${i}`, district);
-                        specs.push({ id, vector: v, yawDeg: defaultYaw, pitchDeg: defaultPitch });
+                        specs.push({ id, vector: v, yawDeg: defaultYaw, pitchDeg: defaultPitch, exprVec: defaultExpr });
                     }
                 } else if (Array.isArray(genomesOrCount)) {
                     genomesOrCount.forEach((item, i) => {
                         if (Array.isArray(item) || item instanceof Float32Array) {
-                            specs.push({ id: `STIM-${String(i + 1).padStart(4, '0')}`, vector: item, yawDeg: defaultYaw, pitchDeg: defaultPitch });
+                            specs.push({ id: `STIM-${String(i + 1).padStart(4, '0')}`, vector: item, yawDeg: defaultYaw, pitchDeg: defaultPitch, exprVec: defaultExpr });
                         } else if (item && item.vector) {
+                            const itemExpr = item.expression !== undefined
+                                ? normalizeExpressionInput(item.expression, item.intensity ?? 1.0)
+                                : defaultExpr;
                             specs.push({
                                 id: item.id || `STIM-${String(i + 1).padStart(4, '0')}`,
                                 vector: item.vector,
                                 yawDeg: item.yawDeg !== undefined ? Number(item.yawDeg) : defaultYaw,
                                 pitchDeg: item.pitchDeg !== undefined ? Number(item.pitchDeg) : defaultPitch,
+                                exprVec: itemExpr,
                             });
                         }
                     });
@@ -2872,15 +3436,21 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
                         const sp = specs[i];
                         const t0 = performance.now();
                         latentVector.set(sp.vector);
-                        updateHeadGeometry();
+                        expressionVector.fill(0);
+                        if (sp.exprVec) expressionVector.set(sp.exprVec);
+                        const exCh = computeExpressionChannels(expressionVector);
+                        updateHeadGeometry(false);
                         regeneratePBRTextures();
-                        headGroup.rotation.set((sp.pitchDeg * Math.PI) / 180, (sp.yawDeg * Math.PI) / 180, 0);
+                        const effPitch = sp.pitchDeg + (exCh._neutral ? 0 : exCh.head_pitch_deg);
+                        const effRoll = exCh._neutral ? 0 : exCh.head_roll_deg;
+                        headGroup.rotation.set((effPitch * Math.PI) / 180, (sp.yawDeg * Math.PI) / 180, (effRoll * Math.PI) / 180);
                         renderer.render(scene, camera);
                         const dataUrl = renderer.domElement.toDataURL(format, quality);
                         const ms = Number((performance.now() - t0).toFixed(2));
                         results.push({
                             id: sp.id,
                             vector: Array.from(sp.vector).map(n => Number(Number(n).toFixed(5))),
+                            expression: Array.from(expressionVector).map(n => Number(Number(n).toFixed(4))),
                             dataUrl,
                             ms,
                         });
@@ -2893,7 +3463,8 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
                     camera.position.set(0, 0.05, savedCamZ);
                     camera.updateProjectionMatrix();
                     latentVector.set(savedVec);
-                    updateHeadGeometry();
+                    expressionVector.set(savedExpr);
+                    updateHeadGeometry(false);
                     regeneratePBRTextures();
                     headGroup.position.y = savedPosY;
                     headGroup.rotation.set(savedRot.x, savedRot.y, savedRot.z);
@@ -2909,11 +3480,56 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
                 const batch = window.ExoGenAPI.renderBatch([vector], opts);
                 return batch[0] || null;
             },
+            expressions: EXPRESSION_SPECS.map((s, index) => ({ index, ...s })),
+            getExpression: () => Array.from(expressionVector),
+            setExpression: (expr, intensity = 1.0) => {
+                cancelActiveExprTransition();
+                const eVec = normalizeExpressionInput(expr, intensity);
+                setExpressionState(eVec, { fastFrame: false, syncUI: true });
+                regeneratePBRTextures();
+                return Array.from(expressionVector);
+            },
+            resetExpression: () => {
+                cancelActiveExprTransition();
+                setExpressionState(new Float32Array(10), { fastFrame: false, syncUI: true });
+                regeneratePBRTextures();
+                return Array.from(expressionVector);
+            },
+            transitionExpression: (expr, opts = {}) => transitionExpression(expr, opts),
+            renderExpressionClip: (vector, expr, opts = {}) => {
+                const frames = Math.max(2, Math.min(120, Number(opts.frames) || 16));
+                const peak = opts.peak !== undefined ? Number(opts.peak) : 0.85;
+                const mode = opts.mode || 'pulse';
+                const baseExpr = normalizeExpressionInput(expr, 1.0);
+                const useVec = vector || latentVector;
+                const specs = [];
+                for (let f = 0; f < frames; f++) {
+                    const u = frames === 1 ? 1.0 : f / (frames - 1);
+                    const w = expressionEnvelopeSample(u, mode) * peak;
+                    const frameExpr = Array.from(baseExpr, x => x * w);
+                    specs.push({
+                        id: `FRAME-${String(f).padStart(3, '0')}`,
+                        vector: useVec,
+                        expression: frameExpr,
+                        intensity: 1.0,
+                        yawDeg: opts.yawDeg ?? 0,
+                        pitchDeg: opts.pitchDeg ?? 1.0,
+                    });
+                }
+                const rendered = window.ExoGenAPI.renderBatch(specs, opts);
+                return rendered.map((r, f) => ({
+                    frame: f,
+                    t: Number((f / Math.max(1, frames - 1)).toFixed(4)),
+                    intensity: Number((expressionEnvelopeSample(f / Math.max(1, frames - 1), mode) * peak).toFixed(4)),
+                    dataUrl: r.dataUrl,
+                    ms: r.ms,
+                }));
+            },
             exportOBJ: exportWavefrontOBJ
         };
 
         // Cross-frame postMessage RPC bridge for embedded web experiments (iframe ?embed=1)
-        window.addEventListener('message', (event) => {
+        window.addEventListener('message', async (event) => {
             const d = event.data;
             if (!d || typeof d !== 'object' || typeof d.type !== 'string' || !d.type.startsWith('exogen:')) return;
             const reply = (ok, payload) => {
@@ -2924,11 +3540,21 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
             try {
                 if (d.type === 'exogen:setVector') {
                     window.ExoGenAPI.setVector(d.vector, d.id || 'RPC-VEC');
+                    if (d.expression !== undefined) window.ExoGenAPI.setExpression(d.expression, d.intensity ?? 1.0);
                     if (typeof d.yawDeg === 'number') {
                         autoSpin = false;
                         targetRot.y = currentRot.y = (d.yawDeg * Math.PI) / 180;
                     }
-                    reply(true, { vector: window.ExoGenAPI.getVector() });
+                    reply(true, { vector: window.ExoGenAPI.getVector(), expression: window.ExoGenAPI.getExpression() });
+                } else if (d.type === 'exogen:setExpression') {
+                    const expression = window.ExoGenAPI.setExpression(d.expression, d.intensity ?? 1.0);
+                    reply(true, { expression });
+                } else if (d.type === 'exogen:transitionExpression') {
+                    const res = await window.ExoGenAPI.transitionExpression(d.expression, d.opts || {});
+                    reply(true, { ...res, expression: window.ExoGenAPI.getExpression() });
+                } else if (d.type === 'exogen:renderExpressionClip') {
+                    const frames = window.ExoGenAPI.renderExpressionClip(d.vector || latentVector, d.expression, d.opts || {});
+                    reply(true, { frames });
                 } else if (d.type === 'exogen:randomize') {
                     const vector = window.ExoGenAPI.randomize(d.seed ?? Date.now(), d.district || 'mixed');
                     reply(true, { vector });
@@ -2952,6 +3578,37 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
             const dt = clock.getDelta();
             const elapsed = clock.getElapsedTime();
 
+            // Advance active 60 FPS continuous expression transition if running
+            if (activeExprAnim && !activeExprAnim.cancelled) {
+                const now = performance.now();
+                const tEl = now - activeExprAnim.startMs;
+                const { onsetMs, holdMs, releaseMs, totalMs, startVec, targetVec, returnNeutral } = activeExprAnim;
+                const sstep = (u) => { const c = Math.max(0, Math.min(1, u)); return c * c * (3 - 2 * c); };
+
+                if (tEl >= totalMs) {
+                    const finalVec = returnNeutral ? new Float32Array(10) : targetVec;
+                    const doneResolve = activeExprAnim.resolve;
+                    activeExprAnim = null;
+                    setExpressionState(finalVec, { fastFrame: false, syncUI: true });
+                    regeneratePBRTextures();
+                    if (doneResolve) doneResolve({ completed: true });
+                } else {
+                    const cur = new Float32Array(10);
+                    if (tEl <= onsetMs) {
+                        const a = sstep(tEl / onsetMs);
+                        for (let i = 0; i < 10; i++) cur[i] = startVec[i] * (1 - a) + targetVec[i] * a;
+                    } else if (tEl <= onsetMs + holdMs) {
+                        // Subtle physiological micro-oscillation during apex hold
+                        const micro = 1 + 0.03 * Math.sin((tEl - onsetMs) * 0.018);
+                        for (let i = 0; i < 10; i++) cur[i] = Math.min(1, targetVec[i] * micro);
+                    } else {
+                        const r = sstep((tEl - onsetMs - holdMs) / Math.max(1, releaseMs));
+                        for (let i = 0; i < 10; i++) cur[i] = targetVec[i] * (1 - r);
+                    }
+                    setExpressionState(cur, { fastFrame: true, syncUI: true });
+                }
+            }
+
             if (autoSpin && !isDragging) {
                 targetRot.y += dt * 0.28;
             }
@@ -2961,17 +3618,24 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
             currentRot.y += (targetRot.y - currentRot.y) * 0.1;
             currentCamZ += (targetCamZ - currentCamZ) * 0.1;
 
+            const exLive = computeExpressionChannels(expressionVector);
             if (headGroup) {
-                headGroup.rotation.x = currentRot.x;
+                const pitchDelta = exLive._neutral ? 0 : (exLive.head_pitch_deg * Math.PI) / 180;
+                const rollDelta = exLive._neutral ? 0 : (exLive.head_roll_deg * Math.PI) / 180;
+                headGroup.rotation.x = currentRot.x + pitchDelta;
                 headGroup.rotation.y = currentRot.y;
-                // Subtle organic breathing motion
-                headGroup.position.y = Math.sin(elapsed * 1.6) * 0.014;
+                headGroup.rotation.z = rollDelta;
+                // Subtle organic breathing motion + gular/trill micro-flutter
+                const trillFlutter = expressionVector[8] > 0.05 ? Math.sin(elapsed * 9.5) * 0.004 * expressionVector[8] : 0;
+                headGroup.position.y = Math.sin(elapsed * 1.6) * 0.014 + trillFlutter;
             }
 
-            // Bioluminescent pulse animation driven by Dim 110 (Biolum Pulse Speed)
-            const biolumInt = Math.max(0, (latentVector[105] + 0.15) / 1.15);
-            if (headMat && biolumInt > 0.08) {
-                const pulseSpeed = 1.0 + (latentVector[110] + 1) * 2.5;
+            // Bioluminescent pulse animation driven by Dim 110 + active biolum_surge
+            const rawBio = Math.max(0, (latentVector[105] + 0.15) / 1.15);
+            const bsLive = exLive._neutral ? 0 : exLive.biolum_surge;
+            const biolumInt = rawBio > 0.04 ? Math.max(0, rawBio * (1 + 0.65 * bsLive) + Math.max(0, bsLive) * 0.18) : 0;
+            if (headMat && biolumInt > 0.05) {
+                const pulseSpeed = 1.0 + (latentVector[110] + 1) * 2.5 + Math.max(0, bsLive) * 2.0;
                 headMat.emissiveIntensity = biolumInt * (0.85 + 0.35 * Math.sin(elapsed * pulseSpeed));
             }
 
@@ -2987,6 +3651,7 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
         window.onload = function() {
             buildSliderRack();
             buildArchetypeButtons();
+            buildExpressionControls();
             initThreeScene();
             bindEvents();
 
@@ -3012,6 +3677,16 @@ Return a JSON object with these exact keys (all numbers between -1.0 and 1.0) pl
                 autoSpin = false;
                 updateAutoSpinBtn();
                 targetRot.y = currentRot.y = (parseFloat(qParams.get('yaw') || '0') * Math.PI) / 180;
+            }
+
+            if (qParams.has('expr')) {
+                const qExpr = qParams.get('expr');
+                const qInt = parseFloat(qParams.get('intensity') || '0.8');
+                if (qParams.get('pulse') === '1') {
+                    setTimeout(() => transitionExpression(qExpr, { intensity: qInt, returnNeutral: true }), 180);
+                } else {
+                    window.ExoGenAPI.setExpression(qExpr, qInt);
+                }
             }
 
             animate();

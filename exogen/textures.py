@@ -17,6 +17,7 @@ import colorsys
 from functools import lru_cache
 import numpy as np
 
+from .expressions import expression_channels, is_neutral_expr
 from .geometry import eye_specs
 from .latent import latent_to_hue, normalize_cats
 
@@ -184,10 +185,11 @@ def _spherical_basis(size: int) -> dict[str, np.ndarray]:
     )
 
 
-def skin_textures(v: np.ndarray, size: int = 1024, cats: dict[str, str] | None = None):
+def skin_textures(v: np.ndarray, size: int = 1024, cats: dict[str, str] | None = None, expr=None):
     """Return `(albedo (S,S,3), bump (S,S), roughness (S,S), emission (S,S,3), material_params)`."""
     v = np.asarray(v, dtype=np.float64)
     cats = normalize_cats(cats, v)
+    expr_ch = None if is_neutral_expr(expr) else expression_channels(expr)
     B = _spherical_basis(size)
     nx, ny, nz = B["nx"], B["ny"], B["nz"]
     absx = np.abs(nx)
@@ -223,6 +225,23 @@ def skin_textures(v: np.ndarray, size: int = 1024, cats: dict[str, str] | None =
     wet = max(0.68 if integ == "mucosal" else 0.0, (v[84] + 1.0) * 0.5)
     sss_warm = (v[87] + 1.0) * 0.5
 
+    vf = mr = wb = pm = bs = gul_fl = 0.0
+    if expr_ch is not None:
+        vf = expr_ch["vascular_flush"]
+        mr = max(0.0, expr_ch["mottle_ripple"])
+        wb = expr_ch["wet_boost"]
+        pm = max(0.0, expr_ch["pilomotor"])
+        bs = expr_ch["biolum_surge"]
+        gul_fl = max(0.0, vf * 0.75 + expr_ch["gular_inflate"] * 0.55)
+        base_sat = float(np.clip(base_sat * (1.0 + 0.32 * vf), 4.0, 92.0))
+        base_lum = float(np.clip(base_lum - max(0.0, vf) * 3.5 + max(0.0, -vf) * 3.0, 10.0, 80.0))
+        orb_shadow = float(np.clip(orb_shadow + max(0.0, -vf) * 0.38, 0.0, 1.0))
+        sss_warm = float(np.clip(sss_warm + vf * 0.55, 0.0, 1.25))
+        veins = float(np.clip(veins + max(0.0, vf) * 0.28, 0.0, 1.0))
+        mottle_c = float(np.clip(mottle_c + mr * 0.36, 0.0, 1.0))
+        stripes = float(np.clip(stripes + mr * 0.25, 0.0, 1.0))
+        wet = float(np.clip(wet + wb * 0.34, 0.0, 1.0))
+
     # ---- 1. Base Albedo: Dorsal-Ventral & Countershading Gradient in 3D (ny, nz)
     c_dorsal = hsl(base_hue, base_sat, max(7.0, base_lum - dv * 15.0 - chitin_dark * 9.0))
     c_mid = hsl(base_hue, base_sat, base_lum)
@@ -234,13 +253,14 @@ def skin_textures(v: np.ndarray, size: int = 1024, cats: dict[str, str] | None =
     albedo = c_mid[None, None, :] * (1.0 - 0.55 * dors_f) + c_dorsal[None, None, :] * (0.55 * dors_f)
     albedo = albedo * (1.0 - 0.48 * vent_f) + c_ventral[None, None, :] * (0.48 * vent_f)
 
-    # Subdermal blood/ichor warmth across thin vascularized zones (cheeks, nose, ears, eyelids)
+    # Subdermal blood/ichor warmth across thin vascularized zones (cheeks, nose, ears, eyelids, gular pouch)
     if sss_warm > 0.08 and integ != "carapace":
         ichor_col = hsl((base_hue * 0.30 + 8.0) % 360.0, min(88.0, base_sat + 28.0), min(62.0, base_lum + 8.0))
         cheek_flush = np.exp(-(((absx - 0.32) / 0.22) ** 2 + ((ny + 0.06) / 0.18) ** 2)) * front
         nose_flush = np.exp(-((absx / 0.12) ** 2 + ((ny + 0.14) / 0.12) ** 2)) * front * (0.0 if ntype == "none" else 1.0)
         ear_flush = np.exp(-(((absx - 0.92) / 0.18) ** 2 + ((ny - 0.04) / 0.22) ** 2))
-        flush = np.clip(cheek_flush * 0.75 + nose_flush * 0.85 + ear_flush * 0.65, 0.0, 1.0)[..., None] * (sss_warm * 0.32)
+        throat_flush = np.exp(-((absx / 0.24) ** 2 + ((ny + 0.58) / 0.16) ** 2)) * front * gul_fl
+        flush = np.clip(cheek_flush * 0.75 + nose_flush * 0.85 + ear_flush * 0.65 + throat_flush * 0.85, 0.0, 1.0)[..., None] * min(0.62, sss_warm * 0.32)
         albedo = albedo * (1.0 - flush) + ichor_col[None, None, :] * flush
 
     # Continuous 3D multi-octave dermal mottling (zero discontinuous jumps)
@@ -434,6 +454,8 @@ def skin_textures(v: np.ndarray, size: int = 1024, cats: dict[str, str] | None =
     # ---- 4. Organic Bioluminescence Patterns (5 categorical modes)
     emit = np.zeros((size, size, 3), dtype=np.float32)
     biolum = max(0.0, (v[105] + 0.15) / 1.15) if bpat != "none" else 0.0
+    if expr_ch is not None and bpat != "none":
+        biolum = float(np.clip(biolum * (1.0 + 0.65 * bs) + max(0.0, bs) * 0.22, 0.0, 1.35))
     if biolum > 0.05:
         glow_hue = latent_to_hue(v[106])
         glow_core = hsl(glow_hue, 96.0, 72.0)
@@ -498,11 +520,11 @@ def skin_textures(v: np.ndarray, size: int = 1024, cats: dict[str, str] | None =
     params = dict(
         roughness=base_rough,
         metallic=float(max(0.18 if integ == "carapace" else 0.0, max(0.0, (v[86] + 0.2) * 0.48))),
-        coat=float(max(0.82 if integ == "mucosal" else (0.45 if integ == "carapace" else 0.0), (v[88] + 1.0) * 0.5 * 0.42)),
+        coat=float(np.clip(max(0.82 if integ == "mucosal" else (0.45 if integ == "carapace" else 0.0), (v[88] + 1.0) * 0.5 * 0.42) + max(0.0, wb) * 0.25, 0.0, 1.0)),
         coat_roughness=float(0.04 if integ == "mucosal" else 0.18),
         sheen=float(max(0.0, (v[85] + 0.3) / 1.3)),
         sheen_hue=float((base_hue + 130.0) % 360.0),
-        bump_strength=float(np.clip(0.28 + scale_d * 0.38 + pores * 0.18 + scars * 0.16, 0.15, 0.95)),
+        bump_strength=float(np.clip(0.28 + scale_d * 0.38 + pores * 0.18 + scars * 0.16 + pm * 0.24, 0.15, 1.0)),
         emission_strength=float(biolum * 2.8),
         subsurface=float(sss_weight),
         sss_scale=float(0.038 if integ in ("dermis", "mucosal") else 0.018),
@@ -518,16 +540,22 @@ def skin_textures(v: np.ndarray, size: int = 1024, cats: dict[str, str] | None =
     )
 
 
-def eye_texture(v: np.ndarray, size: int = 512, cats: dict[str, str] | None = None) -> np.ndarray:
+def eye_texture(v: np.ndarray, size: int = 512, cats: dict[str, str] | None = None, expr=None) -> np.ndarray:
     """Photorealistic procedural eye texture tailored to `eye_type` (`lidded`, `lidless`, `compound`, `slit_pit`)."""
     v = np.asarray(v, dtype=np.float64)
     cats = normalize_cats(cats, v)
+    expr_ch = None if is_neutral_expr(expr) else expression_channels(expr)
     etype = cats["eye_type"]
 
     slit = (v[21] + 1.0) * 0.5
     iris_l = (v[22] + 1.0) * 0.5
     sclera_d = (v[23] + 1.0) * 0.5
     facet = max(0.85 if etype == "compound" else 0.0, (v[27] + 1.0) * 0.5)
+    pupil_scale = 1.0
+    if expr_ch is not None:
+        slit = float(np.clip(slit + max(0.0, expr_ch["pupil_slit"]) * 0.52, 0.0, 1.0))
+        iris_l = float(np.clip(iris_l + max(0.0, expr_ch["iris_flare"]) * 0.32, 0.0, 1.0))
+        pupil_scale = float(np.clip(1.0 + 0.46 * expr_ch["pupil_dilate"], 0.44, 1.50))
 
     S = size
     k = S / 256.0
@@ -626,10 +654,10 @@ def eye_texture(v: np.ndarray, size: int = 512, cats: dict[str, str] | None = No
 
     # ---- Pupil (round -> vertical reptilian/feline slit, or horizontal slit for slit_pit)
     if etype == "slit_pit":
-        pw, ph = 52.0 * k, max(5.0, 14.0 * (1.0 - slit * 0.55)) * k
+        pw, ph = 52.0 * k * pupil_scale, max(4.0, 14.0 * (1.0 - slit * 0.55)) * k * pupil_scale
     else:
-        pw = max(4.5, 28.0 * (1.0 - slit * 0.84)) * k
-        ph = (28.0 + slit * 30.0) * k
+        pw = max(3.5, 28.0 * (1.0 - slit * 0.84)) * k * pupil_scale
+        ph = (28.0 + slit * 30.0) * k * pupil_scale
     p_dist = np.hypot((xx - c) / pw, (yy - c) / ph)
     pupil_m = _smoothstep(1.06, 0.92, p_dist)[..., None]
     pupil_rgb = np.array([0.006, 0.008, 0.014], dtype=np.float32)

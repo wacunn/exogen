@@ -22,6 +22,7 @@ Each model is defined by:
    - `biolum_pattern`: `none`, `glyphs`, `photophores`, `veins`, `rings`
    - `bust_type`: `humanoid`, `stalk`, `cowl`, `gilled`
 2. **120 continuous parameters** (`CATEGORIES`, each in `[-1, 1]`) grouped into 8 sections (`cranial`, `orbital`, `nasal`, `mandibular`, `appendages`, `epidermal`, `pigmentation`, `biolum`).
+3. **10 continuous expression states** (`EXPRESSION_SPECS`, each in `[0.0, 1.0]`): `flare`, `coil`, `flush`, `pallor`, `gular`, `bristle`, `pinback`, `cant`, `trill`, and `clench`, mapping onto 29 physiological action channels (ocular/pupil, cranio-dermal, respiratory/gular, appendage/oral, and vascular/bioluminescent) while holding baseline morphological identity fixed at `e = 0`.
 
 Given `(vector, cats)`, `exogen` deforms a foveated 3D head mesh, places socket-anchored eyes and appendages, evaluates seamless 3D spherical noise fields (`fBM` and `Worley`) for albedo, 32-bit bump, roughness, and emission maps, and renders the scene with Blender's Cycles or Eevee engine.
 
@@ -31,17 +32,22 @@ Given `(vector, cats)`, `exogen` deforms a foveated 3D head mesh, places socket-
 
 ```
 exogen/latent.py            10 discrete traits, 120 continuous parameters, presets, and samplers
+exogen/expressions.py       10-state continuous expression space, action matrix, and dynamic envelopes
 exogen/geometry.py          3D head mesh, eye sockets, ears, horns, mandibles, tendrils, and neck shapes
 exogen/textures.py          3D spherical procedural albedo, bump, roughness, emission, and eye textures
 exogen/fast_gpu.py          PyTorch MPS/CUDA texture synthesis and batched RGBA buffer packing
 exogen/render.py            Blender Cycles & Eevee scene setup, lighting presets, and PBR materials
 exogen/realtime.py          persistent multi-worker render pool and async background prefetch
-blender_addon/              Blender 4.2+/5.x extension (sidebar trait menus + 120 live sliders)
-web/index.html              standalone Three.js browser studio, batch WebGL API, and ?embed=1 mode
+blender_addon/              Blender 4.2+/5.x extension (bauplan menus, 10 expression sliders, 120 traits)
+web/index.html              Three.js studio, real-time expression transitions, batch WebGL API, ?embed=1
 scripts/render_stimuli.py   batch renderer writing PNG/JPGs, CSV/NPY parameters, and contact sheets
+scripts/render_expressions.py render expression matrices, intensity sweeps, and animated GIF/WebP clips
 scripts/render_vector.py    render a single parameter vector or JSON file from the CLI
 scripts/make_dataset.py     sharded multi-worker dataset generator for large-scale model training
 scripts/build_addon.py      package `dist/exogen_blender_addon.zip`
+paper/                      LaTeX source, figures, and compiled PDF technical report
+CITATION.cff                academic citation metadata
+LICENSE                     academic & open research software license
 ```
 
 ## Installation
@@ -64,7 +70,7 @@ The renderer uses Metal automatically on Apple Silicon (`--device AUTO`) and sup
 1. Install Blender (4.2 or newer).
 2. Drag `dist/exogen_blender_addon.zip` into Blender (or go to `Edit > Preferences > Get Extensions > Install from Disk...`).
 3. Press `N` in the 3D Viewport, open the **EXO-GEN** tab, and click **Set Up Scene**.
-   - Use **00. Bauplan** to switch discrete anatomy and **01–08** to adjust the 120 continuous sliders.
+   - Use **00. Bauplan** to switch discrete anatomy, **00b. Expression Display** to scrub or keyframe the 10 continuous expression states (`0.0 -> 1.0`), and **01–08** to adjust the 120 continuous sliders.
    - Open **Render & Export** to switch between Eevee and Cycles and save a PNG + parameter JSON.
 
 ### 2. Browser App
@@ -158,3 +164,74 @@ For million-scale training sets, `scripts/make_dataset.py` supports `--workers`,
 python scripts/make_dataset.py --out data/train_1m --n 1000000 \
   --size 224 --engine EEVEE --samples 8 --fast --format jpg --workers 4
 ```
+
+## Continuous Expression Displays (10 States)
+
+The expression module (`exogen/expressions.py`) modulates a fixed specimen across 10 non-human ethological states (`flare`, `coil`, `flush`, `pallor`, `gular`, `bristle`, `pinback`, `cant`, `trill`, `clench`) with unipolar intensity `e in [0.0, 1.0]^10` (`0.0` = exact neutral identity, `0.2–0.4` = subtle threshold cues, `1.0` = full display).
+
+![EXO-GEN Dynamic Expression Pulse](docs/exogen_expression_pulse.gif)
+
+![EXO-GEN 10-State Expression Matrix](docs/exogen_expressions.jpg)
+
+### Browser Real-Time Transitions & Clip Rendering
+
+```javascript
+// Smooth 60 FPS onset -> hold -> return-to-neutral transition in the live WebGL viewport
+await window.ExoGenAPI.transitionExpression('gular', {
+  intensity: 0.75,
+  onsetMs: 380,
+  holdMs: 650,
+  releaseMs: 480,
+  returnNeutral: true,
+});
+
+// Render a 16-frame dynamic expression clip on the client GPU
+const frames = window.ExoGenAPI.renderExpressionClip(null, 'cant', {
+  peak: 0.85,
+  frames: 16,
+  size: 384,
+  format: 'image/webp',
+});
+```
+
+### Python Static & Dynamic Expression Rendering
+
+```python
+from exogen import AlienRenderer, settings_for, sample_genome
+
+v, cats = sample_genome("specimen-01", species="saurian")
+renderer = AlienRenderer(settings_for("preview"))
+
+# Single subtle expression frame (intensity = 0.35) or blended dict
+renderer.render(v, "out/subtle_coil.png", cats=cats, expr="coil", intensity=0.35)
+renderer.render(v, "out/blended.png", cats=cats, expr={"gular": 0.6, "trill": 0.4})
+
+# Animated onset-apex-offset GIF or WebP clip
+renderer.render_expression_clip(v, "out/gular_pulse.gif", expr="gular", peak=0.9, n_frames=20, cats=cats)
+```
+
+From the CLI:
+
+```bash
+python scripts/render_expressions.py --out renders/expr_demo --species saurian --intensities 0.35 1.0 --clip --sheet
+```
+
+## Technical Report & Citation
+
+Technical details, mathematical formulation, and empirical rendering benchmarks are documented in [paper/exogen_tech_report.pdf](paper/exogen_tech_report.pdf). If you use EXO-GEN in research, datasets, or software, please cite:
+
+```bibtex
+@techreport{cunningham2026exogen,
+  author      = {Cunningham, William A.},
+  title       = {{EXO-GEN}: A Hybrid Categorical-Continuous {3D} Morphable Model and Dynamic Expression Space for Out-of-Distribution Face Synthesis},
+  institution = {Department of Psychology and Department of Computer Science, University of Toronto},
+  year        = {2026},
+  month       = dec,
+  type        = {Technical Report},
+  url         = {https://github.com/wacunn/exogen/blob/main/paper/exogen_tech_report.pdf}
+}
+```
+
+## License
+
+Released under the [EXO-GEN Academic & Open Research Software License](LICENSE) (see `blender_addon/blender_manifest.toml` for GPL-3.0-or-later Blender extension packaging compatibility).

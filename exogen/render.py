@@ -24,6 +24,7 @@ def _ensure_bpy():
         bpy = _bpy
         bmesh = _bmesh
 
+from .expressions import expression_envelope, expression_pose_delta, normalize_expr
 from .geometry import build_parts
 from .latent import normalize_cats
 from .textures import skin_textures, eye_texture, hsl
@@ -387,8 +388,8 @@ class AlienRenderer:
         if me is not None and me.users == 0:
             bpy.data.meshes.remove(me)
 
-    def update_geometry(self, v, cats: dict[str, str] | None = None):
-        parts = build_parts(np.asarray(v, float), cats=cats, lod=self.s.mesh_lod)
+    def update_geometry(self, v, cats: dict[str, str] | None = None, expr=None):
+        parts = build_parts(np.asarray(v, float), cats=cats, lod=self.s.mesh_lod, expr=expr)
         names = {p.name for p in parts}
         for name in [n for n in list(self._objects) if n not in names]:
             self._remove(name)
@@ -402,14 +403,14 @@ class AlienRenderer:
                     self._remove(p.name)
                 self._objects[p.name] = self._new_object(p)
 
-    def update_textures(self, v, cats: dict[str, str] | None = None):
+    def update_textures(self, v, cats: dict[str, str] | None = None, expr=None):
         v = np.asarray(v, float)
         cats = normalize_cats(cats, v)
         T = self.s.texture_size
         eye_sz = 256 if T <= 512 else 512
 
         if self._use_gpu_textures():
-            albedo_p, bump_p, rough_p, emit_p, prm = skin_textures_gpu(v, T, cats=cats, pack_blender_rgba=True)
+            albedo_p, bump_p, rough_p, emit_p, prm = skin_textures_gpu(v, T, cats=cats, pack_blender_rgba=True, expr=expr)
             self._set_pixels_packed("albedo", albedo_p, T)
             self._set_pixels_packed("bump", bump_p, T)
             self._set_pixels_packed("rough", rough_p, T)
@@ -419,19 +420,19 @@ class AlienRenderer:
             elif self._emit_dirty:
                 self._set_pixels_packed("emit", np.zeros(T * T * 4, dtype=np.float32), T)
                 self._emit_dirty = False
-            if cats["eye_count"] != "0":
-                eye_p = eye_texture_gpu(v, eye_sz, cats=cats, pack_blender_rgba=True)
+            if cats["eye_count"] != "none":
+                eye_p = eye_texture_gpu(v, eye_sz, cats=cats, pack_blender_rgba=True, expr=expr)
                 self._set_pixels_packed("eye", eye_p, eye_sz)
         else:
-            albedo, bump, rough, emit, prm = skin_textures(v, T, cats=cats)
+            albedo, bump, rough, emit, prm = skin_textures(v, T, cats=cats, expr=expr)
             self._set_pixels("albedo", albedo)
             self._set_pixels("bump", bump)
             self._set_pixels("rough", rough)
             if prm["emission_strength"] > 0.0 or self._emit_dirty:
                 self._set_pixels("emit", emit)
                 self._emit_dirty = prm["emission_strength"] > 0.0
-            if cats["eye_count"] != "0":
-                self._set_pixels("eye", eye_texture(v, eye_sz, cats=cats))
+            if cats["eye_count"] != "none":
+                self._set_pixels("eye", eye_texture(v, eye_sz, cats=cats, expr=expr))
 
         b = self._skin_nodes["bsdf"]
         b.inputs["Metallic"].default_value = prm["metallic"]
@@ -449,16 +450,21 @@ class AlienRenderer:
         self._horn_mix.inputs["A"].default_value = (*hc, 1)
         self._horn_mix.inputs["B"].default_value = (*np.clip(hc * 1.85 + 0.04, 0, 1), 1)
 
-    def set_pose(self, yaw_deg=None, pitch_deg=None):
+    def set_pose(self, yaw_deg=None, pitch_deg=None, roll_deg: float = 0.0, expr=None):
         yaw = self.s.yaw_deg if yaw_deg is None else yaw_deg
         pitch = self.s.pitch_deg if pitch_deg is None else pitch_deg
-        self.root.rotation_euler = (math.radians(pitch), 0, math.radians(yaw))
+        dpitch, droll = expression_pose_delta(expr)
+        self.root.rotation_euler = (
+            math.radians(pitch + dpitch),
+            math.radians(roll_deg + droll),
+            math.radians(yaw),
+        )
 
-    def update(self, v, cats: dict[str, str] | None = None, geometry: bool = True, textures: bool = True):
+    def update(self, v, cats: dict[str, str] | None = None, geometry: bool = True, textures: bool = True, expr=None):
         if geometry:
-            self.update_geometry(v, cats=cats)
+            self.update_geometry(v, cats=cats, expr=expr)
         if textures:
-            self.update_textures(v, cats=cats)
+            self.update_textures(v, cats=cats, expr=expr)
 
     def render(
         self,
@@ -467,9 +473,12 @@ class AlienRenderer:
         yaw_deg: float | None = None,
         pitch_deg: float | None = None,
         cats: dict[str, str] | None = None,
+        expr=None,
+        intensity: float = 1.0,
     ):
-        self.update(v, cats=cats)
-        self.set_pose(yaw_deg, pitch_deg)
+        e_vec = None if expr is None else normalize_expr(expr, intensity=intensity)
+        self.update(v, cats=cats, expr=e_vec)
+        self.set_pose(yaw_deg, pitch_deg, expr=e_vec)
         if out_path:
             self.scene.render.filepath = str(out_path)
             bpy.ops.render.render(write_still=True)
@@ -477,6 +486,55 @@ class AlienRenderer:
         bpy.ops.render.render()
         return None
 
+    def render_expression_clip(
+        self,
+        v,
+        out_path: str,
+        expr,
+        peak: float = 1.0,
+        n_frames: int = 20,
+        fps: int = 20,
+        mode: str = "pulse",
+        yaw_deg: float | None = None,
+        pitch_deg: float | None = None,
+        cats: dict[str, str] | None = None,
+    ) -> str | list[str]:
+        """Render a dynamic expression trajectory as an animated `.gif`/`.webp` or directory of frames."""
+        import os
+        import tempfile
+        from PIL import Image
 
-def render_vector(v, out_path, cats: dict[str, str] | None = None, **kw):
-    return AlienRenderer(RenderSettings(**kw)).render(v, out_path, cats=cats)
+        weights = expression_envelope(n_frames=n_frames, peak=peak, mode=mode)
+        base_e = normalize_expr(expr, intensity=1.0)
+        ext_out = os.path.splitext(out_path)[1].lower()
+
+        if ext_out in (".gif", ".webp"):
+            os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+            frames_pil = []
+            img_ext = ".jpg" if self.s.file_format.upper() in ("JPG", "JPEG") else ".png"
+            with tempfile.TemporaryDirectory() as td:
+                for fi, w in enumerate(weights):
+                    fp = os.path.join(td, f"f_{fi:04d}{img_ext}")
+                    self.render(v, fp, yaw_deg=yaw_deg, pitch_deg=pitch_deg, cats=cats, expr=base_e * float(w))
+                    frames_pil.append(Image.open(fp).convert("RGB"))
+            dur_ms = max(20, int(round(1000.0 / max(1, fps))))
+            if ext_out == ".gif":
+                p0 = frames_pil[0].quantize(colors=256, method=Image.Quantize.MEDIANCUT)
+                rest = [im.quantize(palette=p0, dither=Image.Dither.FLOYDSTEINBERG) for im in frames_pil[1:]]
+                p0.save(out_path, save_all=True, append_images=rest, duration=dur_ms, loop=0, optimize=False)
+            else:
+                frames_pil[0].save(out_path, save_all=True, append_images=frames_pil[1:], duration=dur_ms, loop=0, quality=90)
+            return out_path
+
+        os.makedirs(out_path, exist_ok=True)
+        img_ext = ".jpg" if self.s.file_format.upper() in ("JPG", "JPEG") else ".png"
+        written = []
+        for fi, w in enumerate(weights):
+            fp = os.path.join(out_path, f"frame_{fi:04d}{img_ext}")
+            self.render(v, fp, yaw_deg=yaw_deg, pitch_deg=pitch_deg, cats=cats, expr=base_e * float(w))
+            written.append(fp)
+        return written
+
+
+def render_vector(v, out_path, cats: dict[str, str] | None = None, expr=None, intensity: float = 1.0, **kw):
+    return AlienRenderer(RenderSettings(**kw)).render(v, out_path, cats=cats, expr=expr, intensity=intensity)

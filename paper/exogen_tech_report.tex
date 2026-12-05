@@ -1,0 +1,320 @@
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[margin=0.92in,top=0.90in,bottom=0.95in]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[round]{natbib}
+\usepackage[protrusion=true]{microtype}
+\usepackage[font=small,labelfont=bf,skip=5pt]{caption}
+\usepackage{fancyhdr}
+
+\definecolor{uoftnavy}{HTML}{1E3765}
+\definecolor{linkblue}{HTML}{1A4B8C}
+\definecolor{rulegray}{HTML}{CBD5E1}
+
+\usepackage[
+  colorlinks=true,
+  linkcolor=linkblue,
+  citecolor=linkblue,
+  urlcolor=linkblue,
+  pdftitle={EXO-GEN: A Hybrid Categorical-Continuous 3D Morphable Model and Dynamic Expression Space for Out-of-Distribution Face Synthesis},
+  pdfauthor={William A. Cunningham}
+]{hyperref}
+
+\setlength{\parskip}{3.5pt}
+\setlength{\parindent}{14pt}
+\renewcommand{\arraystretch}{1.14}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\textcolor{gray}{EXO-GEN Technical Report}}
+\fancyhead[R]{\footnotesize\textcolor{gray}{Cunningham (2026)}}
+\fancyfoot[C]{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\begin{document}
+
+\thispagestyle{plain}
+\noindent{\footnotesize\textsc{\textcolor{uoftnavy}{University of Toronto Technical Report}} \hfill \textsc{December 2026}}\\[4pt]
+{\color{uoftnavy}\hrule height 1.1pt}
+\vspace{12pt}
+
+\begin{center}
+  {\Large\bfseries EXO-GEN: A Hybrid Categorical-Continuous 3D Morphable Model and Dynamic Expression Space for Out-of-Distribution Face Synthesis\par}
+  \vspace{10pt}
+  {\normalsize\bfseries William A. Cunningham\par}
+  \vspace{4pt}
+  {\small Department of Psychology and Department of Computer Science\\
+  University of Toronto, Toronto, ON, Canada\par}
+  \vspace{5pt}
+  {\footnotesize\texttt{\href{https://github.com/wacunn/exogen}{https://github.com/wacunn/exogen}}\par}
+\end{center}
+
+\vspace{6pt}
+{\color{rulegray}\hrule height 0.6pt}
+\vspace{6pt}
+
+\begin{abstract}
+\noindent Parametric three-dimensional morphable face models (3DMMs) provide continuous geometric and photometric stimulus control for vision science and computer graphics, yet existing statistical models are restricted to human craniofacial topology. Consequently, behavioural and neural investigations using human 3DMMs remain confounded by lifelong perceptual expertise, demographic familiarity, and culturally learned facial action categories, whereas non-face artificial object sets lack continuous dermal optics, high-dimensional anatomical parameterization, and physiological expression dynamics. We present EXO-GEN (v0.4), a deterministic procedural 3D morphable xenomorphology generator, real-time rendering architecture, and hybrid inverse neural decoder designed for out-of-distribution (OOD) face perception and generative model evaluation. Each specimen is specified by a hybrid genome $(\mathbf{c}, \mathbf{v})$ pairing 10 discrete bauplan factors ($3{,}072{,}000$ base topological states, expanding to $12{,}288{,}000$ part-graph configurations with secondary appendage branches) and 120 bounded continuous morphological parameters in $[-1, 1]^{120}$ governed by an explicit per-coordinate observability mask $\mathbf{m}(\mathbf{v}, \mathbf{c}) \in [0, 1]^{120}$. Forward synthesis deforms a foveated spherical-to-cylindrical head mesh, carves surface-anchored sockets with automated multi-eye corneal clearance, and evaluates 3D unit-sphere fractional Brownian motion and cellular Voronoi physically based rendering (PBR) maps on GPU tensor hardware in $6.5\text{ ms}$ ($16.8\times$ faster than CPU NumPy). Static identity is separated from a 10-dimensional unipolar ethological expression space $\mathbf{e} \in [0, 1]^{10}$ projected onto 29 muscular, respiratory, vascular, and bioluminescent action channels that remain perceptible across mouthless, earless, and multi-eyed topologies while preserving exact neutral invariance at $\mathbf{e} = \mathbf{0}$. Paired with a persistent multi-worker Blender Eevee pool ($39.2\text{ images/s}$ at $224\times 224$; $<0.05\text{ ms}$ foreground wait via asynchronous block prefetch), a client-side WebGL studio ($\sim 18\text{ ms/head}$), and an observability-masked heteroscedastic ConvNeXt cross-attention encoder, EXO-GEN supports controlled psychophysical experiments and million-scale machine learning benchmarks free from pre-existing human facial priors.
+\end{abstract}
+
+\noindent{\footnotesize\textbf{Keywords:} 3D morphable models, multidimensional face space, novel object recognition, procedural PBR textures, facial expression synthesis, inverse graphics, out-of-distribution generalization.}
+
+\vspace{6pt}
+{\color{rulegray}\hrule height 0.6pt}
+\vspace{8pt}
+
+\section{Introduction}
+
+Three-dimensional morphable models (3DMMs) represent craniofacial geometry and surface reflectance within a low-dimensional vector space, enabling controlled manipulation of identity, viewpoint, illumination, and facial expression \citep{blanz1999morphable,paysan2009basel,li2017flame,egger2020morphable}. Beyond computer graphics and vision, parametric face spaces serve as an experimental instrument in perceptual psychology and systems neuroscience. Within multidimensional face-space theory \citep{valentine1991unified}, individual faces are encoded as coordinates relative to a central perceptual norm or local exemplar density, a hypothesis tested directly through morphable trajectory adaptation and prototype aftereffects \citep{leopold2001prototype}.
+
+Despite their utility, human 3DMMs impose three structural limitations on experimental design and computational benchmarking. First, human observers bring decades of perceptual learning, own-group biases, and linguistic labels to human facial stimuli, making it difficult to isolate general-purpose visual learning mechanisms from pre-existing priors. Classic artificial stimulus families such as Greebles \citep{gauthier1997greeble} circumvent prior familiarity to track de novo expertise acquisition, but rely on coarse rigid part assemblies lacking continuous craniofacial musculature, subsurface-scattering dermis, corneal optics, or high-dimensional metric individuation. Second, standard expression parameterizations such as the Facial Action Coding System \citep[FACS;][]{ekman1978facs} and linear expression blendshapes \citep{li2017flame} presuppose a fixed mammalian topology (two lidded eyes, nasal bridge, bilabial mouth) and are closely tied to culturally contingent emotion categories \citep{jack2012facial}. Third, modern image-space generative networks (variational autoencoders, generative adversarial networks, and diffusion models) entangle 3D geometry with 2D pixel statistics and cannot provide exact, invertible ground-truth coordinates under topological organ additions or deletions.
+
+EXO-GEN addresses these constraints by formulating an explicit, non-neural forward graphics pipeline for out-of-distribution (OOD) craniofacial synthesis alongside a calibrated inverse neural architecture. Rather than fitting principal components to 3D scans of an existing species, EXO-GEN defines a hybrid discrete-continuous morphospace $(\mathbf{c}, \mathbf{v}) \in \mathcal{C} \times [-1, 1]^{120}$ spanning human-adjacent and non-humanoid biological topologies (e.g., eyeless, cyclopean, triad, quad, and six-eyed compound orbits; mucosal, scaled, and chitinous integuments; mandibular, siphon-orifice, and mouthless lower faces; bioluminescent photophores; and gilled or stalked cervical busts). Specifically, discrete topological switches are accompanied by an analytical observability gate $\mathbf{m}(\mathbf{v}, \mathbf{c})$ that records the exact visibility of every continuous parameter in a rendered stimulus, resolving the identifiability ambiguity that arises whenever an organ is absent. Static morphology is further decoupled from a 10-channel xenobiological expression model $\mathbf{e} \in [0, 1]^{10}$ that coordinates cross-taxa autonomic and muscular cues across all discrete bauplans without altering neutral identity at $\mathbf{e} = \mathbf{0}$.
+
+\section{Hybrid Categorical-Continuous Latent Formulation}
+\label{sec:latent}
+
+An EXO-GEN specimen is uniquely determined by a tuple $g = (\mathbf{c}, \mathbf{v}, \mathbf{e}, \boldsymbol{\theta}_{\text{cam}}, \mathcal{L})$, denoting discrete bauplan indices $\mathbf{c}$, continuous morphological coordinates $\mathbf{v}$, dynamic expression intensities $\mathbf{e}$, camera orientation $\boldsymbol{\theta}_{\text{cam}} = (\theta_{\text{yaw}}, \theta_{\text{pitch}})$, and studio lighting preset $\mathcal{L}$. All random draws are seeded deterministically via SHA-256 hashing of string identifiers mapped to 64-bit little-endian PCG64 streams (\texttt{exogen/latent.py}), ensuring exact cross-platform reproducibility across Python and browser runtimes.
+
+\subsection{Discrete Bauplan Factor Space}
+
+Continuous morphing alone cannot smoothly bridge distinct anatomical body plans without introducing degenerate intermediate geometry (such as half-formed mandibles or partially split eyeballs). EXO-GEN therefore factors discrete topological anatomy into $J = 10$ categorical variables:
+\begin{equation}
+  \mathbf{c} = (c_1, c_2, \dots, c_{10}) \in \mathcal{C} = \prod_{j=1}^{10} \{0, 1, \dots, K_j - 1\},
+  \label{eq:cat_space}
+\end{equation}
+with cardinalities $\mathbf{K} = (6, 4, 4, 5, 4, 5, 4, 4, 5, 4)$ listed in Table~\ref{tab:bauplan}. The Cartesian product over $\mathcal{C}$ defines
+\begin{equation}
+  |\mathcal{C}| = \prod_{j=1}^{10} K_j = 6 \times 4^6 \times 5^3 = 3{,}072{,}000
+  \label{eq:bauplan_count}
+\end{equation}
+base discrete bauplans. Combined with two continuous-thresholded topological sub-branches in \texttt{geometry.py} (secondary supraorbital brow horns instantiated when $c_6 \neq \text{none} \wedge v_{68} > 0.20$, and two-tier jaw/oral/cheek appendage pair counts controlled by $v_{69}, v_{72}$), the forward mesh builder spans $12{,}288{,}000$ distinct multi-part topological graphs. For backward compatibility with vector-only workflows, passing $\mathbf{c} = \varnothing$ invokes a deterministic piecewise threshold map $\hat{\mathbf{c}} = \Phi_{\text{infer}}(\mathbf{v})$ (\texttt{infer\_\allowbreak cats\_\allowbreak from\_\allowbreak vector}).
+
+\begin{table}[t]
+\centering
+\caption{Discrete bauplan factor space $\mathcal{C}$ (\texttt{CATEGORICAL\_TRAITS} in \texttt{exogen/latent.py}). Base cardinality product $\prod_{j=1}^{10} K_j = 3{,}072{,}000$ ($12{,}288{,}000$ part-graph configurations including secondary brow-horn and multi-pair tendril branches).}
+\label{tab:bauplan}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}llcllY@{}}
+\toprule
+$j$ & Trait ID & $K_j$ & Discrete Options & Default & Primary Topological \& Shader Effect \\
+\midrule
+1 & \texttt{eye\_count} & 6 & \texttt{none}, \texttt{cyclops}, \texttt{pair}, \texttt{triad}, \texttt{quad}, \texttt{hex} & \texttt{pair} & Instantiates $0, 1, 2, 3, 4,$ or $6$ socket-anchored globes and adapts supraorbital ridge \\
+2 & \texttt{eye\_type} & 4 & \texttt{lidded}, \texttt{lidless}, \texttt{compound}, \texttt{slit\_pit} & \texttt{lidded} & Selects tarsal folds, circular collar, hexagonal ommatidia, or narrow horizontal fissure \\
+3 & \texttt{nose\_type} & 4 & \texttt{none}, \texttt{slits}, \texttt{bridged}, \texttt{snout} & \texttt{bridged} & Switches smooth midface plate, oblique naris pits, nasal dorsum/alar wings, or rostrum \\
+4 & \texttt{mouth\_type} & 5 & \texttt{none}, \texttt{lipped}, \texttt{slit}, \texttt{mandible}, \texttt{orifice} & \texttt{lipped} & Selects fused lower plate, Cupid's-bow lips, taut fissure, lateral mandibles, or pleated ring \\
+5 & \texttt{ear\_type} & 4 & \texttt{none}, \texttt{pinna}, \texttt{frill}, \texttt{tympanic} & \texttt{pinna} & Controls temporal smooth skull, Bezier helix pinna, webbed fin-rays, or recessed drum \\
+6 & \texttt{horn\_type} & 5 & \texttt{none}, \texttt{swept}, \texttt{ram}, \texttt{crown}, \texttt{central} & \texttt{none} & Places $0, 1, 2,$ or $6$ keratinized Catmull-Rom tubular horns (+ brow pair if $v_{68}>0.20$) \\
+7 & \texttt{tendril\_type} & 4 & \texttt{none}, \texttt{jaw}, \texttt{oral}, \texttt{cheek} & \texttt{none} & Roots bilateral sensory barbels along mandibular border, perioral ring, or malar arch \\
+8 & \texttt{integument} & 4 & \texttt{dermis}, \texttt{scales}, \texttt{carapace}, \texttt{mucosal} & \texttt{dermis} & Governs Langer sulci/pores, dual-octave reptile scales, chitinous sutures, or wet mucus \\
+9 & \texttt{biolum\_pattern} & 5 & \texttt{none}, \texttt{glyphs}, \texttt{photophores}, \texttt{veins}, \texttt{rings} & \texttt{none} & Selects zero emission or 3D coronal arcs, spot lattices, vascular trees, or ocellar rings \\
+10 & \texttt{bust\_type} & 4 & \texttt{humanoid}, \texttt{stalk}, \texttt{cowl}, \texttt{gilled} & \texttt{humanoid} & Shapes sternocleidomastoid/clavicle bust, slender stalk, armored cowl, or branchial slits \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Continuous Morphological Space and Psychological Partitions}
+
+Conditioned on $\mathbf{c}$, continuous metric variation is parameterized by $\mathbf{v} \in [-1, 1]^{120}$, partitioned into eight equal anatomical blocks of 15 parameters (\texttt{CATEGORIES}, Table~\ref{tab:continuous}). Chromatic hue dimensions ($v_{90}$ base skin hue and $v_{106}$ bioluminescence hue) use a monotonic, non-wrapping linear mapping $h(x) = 157.5^\circ(x + 1) \in [0^\circ, 315^\circ]$ spanning crimson through violet without circular boundary discontinuities at $\pm 1$. Dimensions $v_{111}\dots v_{119}$ control nine global low-frequency sinusoidal surface harmonics (\texttt{Eigen-Identity 1--9}) that perturb cranial-facial geometry across the entire head independently of localized landmarks.
+
+To support category-learning and face-individuation paradigms at the latent level, \texttt{exogen/\allowbreak latent.py} partitions indices $\{0, \dots, 119\}$ into disjoint functional subsets (Table~\ref{tab:continuous}):
+\begin{equation}
+  |\mathcal{I}_{\text{heur}}| = 36, \qquad |\mathcal{I}_{\text{ind}}| = 62, \qquad |\mathcal{I}_{\text{anc}}| = 4, \qquad |\mathcal{I}_{\text{inert}}| = 1, \qquad |\mathcal{I}_{\text{mod}}| = 17.
+  \label{eq:dim_partition}
+\end{equation}
+Here $\mathcal{I}_{\text{heur}}$ (\texttt{HEURISTIC\_DIMS}) comprises salient, rule-verbalizable features suitable for diagnostic categorization tasks (e.g., cranial elongation, horn size, scale density, base skin hue, bioluminescence intensity), whereas $\mathcal{I}_{\text{ind}}$ (\texttt{INDIVIDUAL\_DIMS}) comprises subtle second-order configural ratios and micro-relief coordinates that differentiate conspecific individuals (e.g., inter-orbital spacing, canthal tilt, nose bridge width, jaw gonial angle, philtrum depth, and Eigen-Identity harmonics). Four coordinates $\mathcal{I}_{\text{anc}} = \{15, 33, 45, 91\}$ (\texttt{SPECIES\_\allowbreak ANCHORED\_\allowbreak INDIVIDUAL\_\allowbreak DIMS}) exhibit moderate within-species variation around taxon-characteristic baselines, and $d = 110$ (\texttt{Biolum Pulse Speed}, $\mathcal{I}_{\text{inert}}$) modulates temporal emission oscillation in real-time viewports while remaining strictly inert in still renders.
+
+\begin{table}[t]
+\centering
+\caption{Continuous morphological blocks ($\mathbf{v} \in [-1, 1]^{120}$), psychological subset counts ($\mathcal{I}_{\text{heur}}, \mathcal{I}_{\text{ind}}, \mathcal{I}_{\text{anc}}$), and conditional observability masks $m_d(\mathbf{v}, \mathbf{c})$.}
+\label{tab:continuous}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}llcccYY@{}}
+\toprule
+Block ID & Indices & $|\mathcal{I}_{\text{heur}}|$ & $|\mathcal{I}_{\text{ind}}|$ & $|\mathcal{I}_{\text{anc}}|$ & Representative Coordinates & Observability Gate Conditions ($m_d < 1$) \\
+\midrule
+1. \texttt{cranial} & $0\text{--}14$ & 5 & 7 & 0 & Elongation, vault height, temporal width, forehead slope, robustness & Always observable ($m_d = 1$) across all discrete bauplans \\
+2. \texttt{orbital} & $15\text{--}29$ & 5 & 8 & 1 & Eye size, spacing, canthal slant, pupil slit, iris lum., brow overhang & $m_{15..23,27..28}=0$ if \texttt{eye\_count}=\texttt{none}; $m_{16,18..20}=0$ if \texttt{cyclops}; $m_{21,23}=0$ if \texttt{compound} \\
+3. \texttt{nasal} & $30\text{--}44$ & 1 & 12 & 1 & Bridge height/width, nostril flare, snout projection, gills, alar fold & 13 dims gated to $0$ if \texttt{nose\_type}=\texttt{none}; 9 bridge/tip dims $0$ if \texttt{slits} \\
+4. \texttt{mandibular} & $45\text{--}59$ & 1 & 13 & 1 & Jaw width, chin projection, mandible cleft, lip fullness, cheekbone & $m_{47..50,55,58}=0$ if \texttt{mouth\_type}=\texttt{none}; labial dims $m_{48,55}=0$ if \texttt{slit} \\
+5. \texttt{appendages} & $60\text{--}74$ & 9 & 3 & 0 & Ear size/flare, horn size/curve, brow horns, tendril density/length & $m_{60..65,71}=0$ if \texttt{ear}=\texttt{none}; $m_{66..68}=0$ if \texttt{horn}=\texttt{none}; $m_{69..70}=0$ if \texttt{tendril}=\texttt{none} \\
+6. \texttt{epidermal} & $75\text{--}89$ & 6 & 4 & 0 & Scale density, chitin plating, vascularity, pores, wetness, subsurface & Always observable ($m_d = 1$); modulates both 3D relief and PBR roughness/bump \\
+7. \texttt{pigmentation} & $90\text{--}104$ & 4 & 6 & 1 & Base hue/sat./lum., mottling, freckles, countershading, camo, stripes & $m_{98}=0$ if \texttt{mouth\_type}$\in\{\texttt{none},\texttt{slit}\}$; $m_{99} \propto \operatorname{clip}((v_{78}+0.65)/0.25, 0, 1)$ \\
+8. \texttt{biolum} & $105\text{--}119$ & 5 & 9 & 0 & Biolum intensity/hue, glyphs, pulse speed ($d=110$), Eigen-ID $1\text{--}9$ & $m_{110}=0$ in still images; $m_{105..109}=0$ if \texttt{biolum\_pattern}=\texttt{none} \\
+\midrule
+\textbf{Total} & $0\text{--}119$ & \textbf{36} & \textbf{62} & \textbf{4} & Plus $1$ temporal-only ($d=110$) and $17$ structural/optical modifiers & Exact per-sample mask $\mathbf{m}(\mathbf{v}, \mathbf{c}) \in [0, 1]^{120}$ exported with datasets \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Hierarchical Taxon Priors, Individuation, and Observability Gating}
+
+EXO-GEN provides 11 population priors (\texttt{SPECIES}): a broad \texttt{mixed} distribution and 10 specialized xenotypes (\texttt{spire}, \texttt{abyss}, \texttt{chitin}, \texttt{horned}, \texttt{grey}, \texttt{mantid}, \texttt{cephalo}, \texttt{saurian}, \texttt{oracle}, and \texttt{troglodyte}). Drawing a founder genome $(\mathbf{v}, \mathbf{c}) \sim P(\cdot \mid s)$ proceeds by sampling $v_d \sim \operatorname{clip}(\mathcal{N}(\delta_d, \sigma_0^2), -1, 1)$ with default spread $\sigma_0 = 0.48$ and appendage suppression offset $\delta_d \in \{-0.45, -0.35\}$ on $d \in \{66, 68, 69, 72, 105\}$, applying uniform taxon box constraints $v_d \sim \mathcal{U}(a_d^{(s)}, b_d^{(s)})$ on taxon-defining coordinates, drawing each discrete trait $c_j$ from its taxon multinomial prior, and harmonizing continuous gate thresholds via \texttt{\_sync\_vector\_with\_cats}.
+
+Given a species prototype $(\mathbf{v}^{\text{base}}, \mathbf{c}^{\text{base}})$, \texttt{sample\_individual\_genome} generates conspecific individuals that preserve the categorical bauplan $\mathbf{c} = \mathbf{c}^{\text{base}}$ (with optional mutation rate $p_{\text{mut}} \ge 0$) while perturbing continuous coordinates with standard normal draws $\mathbf{z} \sim \mathcal{N}(\mathbf{0}, \mathbf{I}_{120})$. Diagnostic coordinates drift slightly ($v_d = v_d^{\text{base}} + \sigma_{\text{sp}} z_d$, $\sigma_{\text{sp}} = 0.08$), species-anchored coordinates follow $v_d = 0.82\,v_d^{\text{base}} + 0.22\,z_d$, and individuating coordinates $d \in \mathcal{I}_{\text{ind}}$ undergo extremity-damped shrinkage toward zero so repeated sampling never saturates against the $\pm 1$ hypercube boundary:
+\begin{equation}
+  \epsilon_d = \operatorname{clip}\!\left(\frac{|v_d^{\text{base}}| - 0.55}{0.35},\, 0,\, 1\right), \quad
+  v_d = \operatorname{clip}\!\Bigl((0.38 + 0.48\epsilon_d)\,v_d^{\text{base}} + \sigma_{\text{id}}(1 - 0.50\epsilon_d)\,z_d,\, -1,\, 1\Bigr),
+  \label{eq:individuation}
+\end{equation}
+with default $\sigma_{\text{id}} = 0.44$. For OOD encoder training, \texttt{sample\_uncorrelated\_genomes} bypasses all species correlations, drawing $\mathbf{v}$ from a $0.65\,\mathcal{U}(-1, 1)^{120} + 0.35\,\operatorname{clip}(\mathcal{N}(\mathbf{0}, 0.62^2\mathbf{I}), -1, 1)$ mixture alongside independent uniform categorical indices $c_j \sim \mathcal{U}\{0, \dots, K_j - 1\}$.
+
+Because non-humanoid topologies routinely omit entire organs, an unmasked regression loss on $\mathbf{v}$ would penalize an inverse model for failing to recover invisible parameters (such as lip fullness on a mouthless \texttt{oracle} or pupil slit ratio on an eyeless \texttt{troglodyte}). The function \texttt{observability\_mask(v, cats)} therefore computes an analytical visibility weight $m_d(\mathbf{v}, \mathbf{c}) \in [0, 1]$ for all $d \in \{0, \dots, 119\}$ (summarized in Table~\ref{tab:continuous}), assigning $m_d = 0$ to unexpressed structural parameters, partial weights to weakly coupled cross-bauplan cues (e.g., $m_{27} = 0.25$ for non-compound ocular micro-texture and $m_{72} = 0.20$ for non-cheek malar tubercles), and continuous linear gating $m_{99} \leftarrow m_{99}\operatorname{clip}((v_{78}+0.65)/0.25, 0, 1)$ when subdermal vascularity is absent.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_bauplan_diversity.jpg}
+  \caption{Representative specimens sampled from eight EXO-GEN xenotype priors rendered in Blender, illustrating discrete topological switches across eye multiplicity ($0, 1, 2, 3, 4,$ and $6$ globes), ocular anatomy (lidded, compound, slit-pit), oral/olfactory structures (bridged nose, siphon orifice, olfactory slits, mouthless), cranial armament (ram horns, crown spines), auditory frills, integument classes (dermis, reptile scales, chitinous carapace, wet mucosal skin), and 3D bioluminescent emission patterns.}
+  \label{fig:bauplan}
+\end{figure}
+
+\section{Forward 3D Geometry and Spherical PBR Texture Synthesis}
+\label{sec:forward}
+
+Forward synthesis maps $(\mathbf{v}, \mathbf{c}, \mathbf{e})$ to closed manifold 3D meshes (\texttt{exogen/geometry.py}) and four spatially varying PBR texture maps (\texttt{exogen/textures.py}, \texttt{exogen/fast\_gpu.py}) without external asset libraries or neural image generators (Figure~\ref{fig:bauplan}).
+
+\subsection{Foveated Cranial-Cervical Mesh and Multi-Eye Socket Clearance}
+
+In studio coordinates ($+x$ right, $+y$ up, $+z$ anterior), the head and neck originate from a welded unit sphere of resolution $(W_s, H_s)$, offered at two levels of detail: \texttt{high} ($224 \times 168 = 37{,}632$ faces) and \texttt{fast} ($144 \times 108 = 15{,}552$ faces). Rather than spacing polar angles uniformly, EXO-GEN applies a smooth angular warp over $(u, v_{\text{uv}}) \in [0, 1]^2$:
+\begin{equation}
+  \phi(u) = 2\pi u - 0.28\sin\!\bigl(2\pi(u - 0.5)\bigr), \qquad
+  \theta(v_{\text{uv}}) = \pi v_{\text{uv}} + 0.16\sin(2\pi v_{\text{uv}}),
+  \label{eq:foveated_uv}
+\end{equation}
+with unit sphere normal $\mathbf{n} = (-\sin\phi\sin\theta,\, \cos\theta,\, -\cos\phi\sin\theta)$ and exact spherical UV coordinates $(\phi / 2\pi,\, 1 - \theta / \pi)$. Placing $u = 0.5$ along the anterior facial midline ($+z$) and relegating the welded $u \in \{0, 1\}$ seam to the posterior occiput ($-z$) concentrates approximately $2.2\times$ higher vertex density across the eyelids, nostrils, and oral fissure while eliminating anterior UV seams. Below $n_y = -0.53$, cranial coordinates blend via a $C^2$ Hermite ramp into a cylindrical portrait bust (\texttt{humanoid} with sternocleidomastoid cords and clavicles, \texttt{stalk}, \texttt{cowl}, or \texttt{gilled}), avoiding south-pole spherical pinching.
+
+A recurring failure mode in multi-eye procedural heads occurs when global cranial scaling or brow overhang pushes facial skin forward over eyeball corneas. EXO-GEN prevents eyeball burial in two stages (\texttt{\_carve\_\allowbreak sockets\_\allowbreak and\_\allowbreak place\_\allowbreak eyes}). First, for each eye descriptor $k$ generated by \texttt{eye\_specs(v, cats)}, the pre-socket facial surface $(x, y, z)$ is queried via a localized Gaussian kernel around direction $(n_x^{(k)}, n_y^{(k)})$ to obtain the exact deformed surface anchor $(\bar{x}_k, \bar{y}_k, \bar{z}_k)$, relative to which orbital cavities, tarsal creases, compound sclerites, or slit-pit rims are sculpted. Second, after all sockets are carved, an explicit multi-eye aperture clearance pass enforces corneal visibility across adjacent globes (such as \texttt{quad} and \texttt{hex} clusters):
+\begin{equation}
+  z_i \leftarrow \min\!\Bigl(z_i,\, z_{\text{dome}}^{(k)} - 0.46\,r_z^{(k)}\,\omega_i^{(k)}\Bigr) \quad \text{whenever } \omega_i^{(k)} > 0.02,
+  \label{eq:eye_clearance}
+\end{equation}
+where $z_{\text{dome}}^{(k)} = z_{\text{eye}}^{(k)} + r_z^{(k)}$ is the anterior corneal apex of eye $k$ and $\omega_i^{(k)}$ is a radial smoothstep gate over its palpebral aperture $(a_x^{(k)}, a_y^{(k)})$. Across automated geometric audits of 300 static mixed/OOD genomes ($816$ total eyeballs) and 400 expressive genomes ($800$ total eyeballs), Equation~\eqref{eq:eye_clearance} yielded $0 / 816$ and $0 / 800$ buried corneas, respectively. Secondary appendages, including closed-rim quadratic-Bezier pinnae and fin-ray frills, parallel-transported Catmull-Rom keratin horns, articulated mandibles, and sensory tendrils, are similarly seated into exact post-deformation skull coordinates via \texttt{\_eval\_surface\_point}.
+
+\subsection{3D Unit-Sphere Procedural PBR Fields and GPU Tensor Acceleration}
+
+Evaluating procedural noise in 2D $(u, v_{\text{uv}})$ space introduces visible discontinuities across $u = 0 \leftrightarrow 1$ and severe polar distortion near $n_y = \pm 1$. Instead, \texttt{exogen/textures.py} precomputes a resolution-cached 3D spherical basis directly on unit-sphere coordinates $\mathbf{n} = (n_x, n_y, n_z) \in \mathbb{S}^2$ at each texel center. The basis combines four-octave 3D trilinear value-noise fractional Brownian motion \citep{perlin1985image} for pigment mottling and domain-warped chromatophore blotches, ridged multifractal fields $1 - |2\,\nu_3(\mathbf{p}) - 1|$ raised to high powers for branching subdermal vasculature, and 8-neighbor 3D cellular Voronoi/Worley lattices \citep{worley1996cellular} returning nearest-feature distance $F_1$, cell-border margin $F_2 - F_1$, and a per-cell uniform hash rank $r_{\text{cell}} \in [0, 1)$ across five spatial frequencies (chitinous plates, dermal nodules, freckles, dual-octave reptilian scales, and Langer skin sulci/pores). Thresholding spots and nodules continuously against $r_{\text{cell}}$ ensures smooth differentiability with respect to slider movements without hash re-seeding, and modifying any unexpressed coordinate produces $0.000000$ $L_1$ texture drift.
+
+From this cached 3D basis, \texttt{skin\_textures} synthesizes four aligned maps: sRGB base albedo, 32-bit float bump height, spatially varying micro-roughness, and 3D bioluminescent emission, coupled to a Blender Principled BSDF shader with anisotropic subsurface scattering ($\mathbf{r}_{\text{sss}} = (0.85, 0.45, 0.30)$) and a separate corneal-coated ocular shader ($\text{IOR} = 1.376$). To eliminate the CPU texture bottleneck during batch rendering, \texttt{exogen/fast\_gpu.py} pins all spherical basis tensors in Apple Metal (\texttt{torch.device("mps")}) or NVIDIA \texttt{cuda} memory, batches all 18 HSL-derived palette colors into a single host-to-device upload, executes separable wrap-horizontal Gaussian blurs (\texttt{\_blur\_gpu}) on device, and packs vertically flipped RGBA \texttt{float32} buffers for \texttt{bpy.types.Image.pixels.foreach\_set} in a single device-to-host transfer. On Apple Silicon, GPU synthesis reduces $512 \times 512$ multi-map PBR generation from $109.0\text{ ms}$ (CPU NumPy) to $6.5\text{ ms}$ per head ($16.8\times$ speedup) while maintaining $< 10^{-4}$ mean $L_1$ parity with the NumPy reference implementation.
+
+\section{Dynamic Xenobiological Expression Space}
+\label{sec:expressions}
+
+Applying human FACS action units \citep{ekman1978facs} directly to non-humanoid morphologies fails both anatomically and theoretically: an organism lacking lips or eyebrows cannot execute \emph{zygomaticus major} pull (AU12) or \emph{corrugator} brow furrow (AU4), and mapping human emotional prototypes onto novel species reintroduces culturally learned affective templates \citep{jack2012facial}. EXO-GEN therefore defines an independent 10-dimensional unipolar ethological display vector $\mathbf{e} \in [0, 1]^{10}$ (\texttt{exogen/expressions.py}) grounded in comparative vertebrate and cephalopod signalling physiology: \texttt{flare} (Coronal Flare), \texttt{coil} (Focal Narrowing), \texttt{flush} (Vascular Flush), \texttt{pallor} (Autonomic Torpor), \texttt{gular} (Gular Inflation), \texttt{bristle} (Dermal Bristle), \texttt{pinback} (Recoil Pin-Back), \texttt{cant} (Asymmetric Cant), \texttt{trill} (Chromatophore Ripple), and \texttt{clench} (Mandibular Clench).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_expression_matrix.jpg}
+  \caption{Continuous xenobiological expression matrix rendered on a single fixed identity genome $(\mathbf{c}, \mathbf{v})$. Top-left panel: neutral baseline ($\mathbf{e} = \mathbf{0}$). Panels 01--10 show full apex activation ($e_k = 1.00$) across all 10 ethological displays; bottom-right panel illustrates subtle threshold activation (\texttt{gular}, $e_5 = 0.30$).}
+  \label{fig:expr_renders}
+\end{figure}
+
+\subsection{Psychophysical Onset, Action-Channel Projection, and Neutral Invariance}
+
+To preserve perceptual discriminability across low-intensity displays ($e_k \in [0.15, 0.35]$, Figure~\ref{fig:expr_renders} bottom-right panel) without abrupt mid-range saturation, each coordinate $e_k \in [0, 1]$ first passes through a monotonic psychophysical onset curve:
+\begin{equation}
+  \psi(e_k) = \begin{cases}
+    0.38\,e_k + 0.62\,e_k^{1.25}, & e_k > 0, \\
+    0, & e_k = 0.
+  \end{cases}
+  \label{eq:psychophysical}
+\end{equation}
+The transformed display vector $\boldsymbol{\psi}(\mathbf{e}) \in [0, 1]^{10}$ is projected linearly through a sparse coupling matrix $W \in \mathbb{R}^{10 \times 29}$ (\texttt{EXPRESSION\_MATRIX}, containing 138 non-zero weights across $M = 29$ physiological action channels; Figure~\ref{fig:expr_heatmap}), followed by normalized hyperbolic tangent bounding on the 27 anatomical/autonomic channels and angular clamping on the two autonomic head-pose channels (\texttt{head\_pitch\_deg}, \texttt{head\_roll\_deg}):
+\begin{equation}
+  \mathbf{r} = \boldsymbol{\psi}(\mathbf{e})\,W, \qquad
+  a_m(\mathbf{e}) = \begin{cases}
+    \dfrac{\tanh(1.08\,r_m)}{\tanh(1.08)} \in (-1.26, 1.26), & m \in \{1, \dots, 27\}, \\[8pt]
+    \operatorname{clip}(r_m, -8^\circ, 8^\circ), & m \in \{28, 29\}.
+  \end{cases}
+  \label{eq:action_channels}
+\end{equation}
+Normalized $\tanh$ saturation ensures $a_m = \pm 1.0$ when a single display has unit weight $W_{k,m} = \pm 1.0$ at $e_k = 1$, while smoothly bounding multi-expression blends so simultaneous activations never produce self-intersecting eyelids, mandibles, or throat sacs. By design, every display coordinates redundant multi-system cues spanning seven anatomical subsystems (Figure~\ref{fig:expr_heatmap}): ocular/pupillary aperture and proptosis, cranio-malar ridging, naris/branchial/gular expansion, adaptive oral/siphon/mandibular tension, auricular/tendril posture, autonomic vascular/chromatophore/bioluminescent modulation, and subtle head pitch/roll. Consequently, every display remains visually distinct even on eyeless, earless, or mouthless bauplans. Whenever $\|\mathbf{e}\|_\infty < 10^{-6}$, \texttt{is\_neutral\_expr} short-circuits all expression deformation and shader hooks, guaranteeing bit-identical neutral geometry and textures.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_expression_action_matrix.pdf}
+  \caption{Quantitative heatmap of the $10 \times 29$ projection matrix $W$ (\texttt{EXPRESSION\_MATRIX} in \texttt{exogen/expressions.py}) coupling the 10 unipolar ethological displays to 27 normalized physiological action channels and 2 postural angle channels ($\Delta\text{pitch}, \Delta\text{roll}$ in degrees). Multi-channel redundancy across ocular, gular, dermal, appendage, and vascular subsystems ensures expression legibility across arbitrary organ deletions.}
+  \label{fig:expr_heatmap}
+\end{figure}
+
+For dynamic video clips (\texttt{render\_expressions.py}), temporal intensity trajectories over normalized time $t \in [0, 1]$ follow \texttt{expression\_envelope}. Using the cubic Hermite smoothstep $S(a, b; t) = u^2(3 - 2u)$ with $u = \operatorname{clip}((t - a)/(b - a), 0, 1)$, a biological onset-hold-offset pulse with peak $p \in [0, 1]$, onset fraction $t_1 = 0.28$, and apex end $t_2 = t_1 + 0.34$ is given by
+\begin{equation}
+  \eta(t) = \operatorname{clip}\!\Bigl(p \, S(0, t_1; t)\,\bigl(1 - S(t_2, 1; t)\bigr)\,\Bigl[1 + 0.035\exp\!\Bigl(-\Bigl(\frac{t - t_1}{0.08}\Bigr)^2\Bigr)\sin\bigl(28(t - t_1)\bigr)\Bigr],\, 0,\, 1\Bigr),
+  \label{eq:envelope}
+\end{equation}
+incorporating a damped $3.5\%$ micro-overshoot at apex arrival $t_1$ to model organic muscular recruitment.
+
+\section{High-Throughput Execution and Hybrid Inverse Decoding}
+\label{sec:systems}
+
+Adaptive psychophysical staircasing, interactive web experiments, and million-image representation learning impose distinct latency and memory constraints. EXO-GEN provides coordinated execution paths across all three regimes, summarized quantitatively in Table~\ref{tab:benchmarks} and Figure~\ref{fig:throughput}.
+
+\subsection{Parallel Worker Pool, Asynchronous Prefetch, and WebGL Runtime}
+
+Within a single Python process, Blender's \texttt{bpy} module holds global scene state and OpenGL/Metal shader contexts. Combining \texttt{mesh\_lod="fast"} ($144 \times 108$ foveated head mesh), resident MPS GPU texture synthesis (\texttt{fast\_gpu.py}), and direct JPEG encoding ($q = 94$) reduces single-worker \texttt{BLENDER\_EEVEE} latency at $384 \times 384$ resolution from $198.1\text{ ms/head}$ (CPU NumPy + High LOD + PNG baseline) to $68.4\text{ ms/head}$ ($8.7\text{ ms}$ geometry, $6.5\text{ ms}$ GPU textures, and $53.2\text{ ms}$ Eevee rasterization plus disk write; Figure~\ref{fig:throughput}a).
+
+To scale across CPU and GPU cores without \texttt{bpy} state collisions, \texttt{AlienRenderPool} (\texttt{exogen/realtime.py}) launches $W$ persistent \texttt{multiprocessing.spawn} worker processes (sanitizing parent \texttt{bpy} script paths during child bootstrap so C-extension initialization succeeds cleanly). Each worker pre-warms its Eevee shader cache and GPU spherical basis tensors during pool construction, eliminating cold-start lag on the first stimulus block. For interactive behavioural experiments organized into blocks of 10 trials, calling \texttt{pool.\allowbreak prefetch\_\allowbreak block(...)} enqueues the upcoming block onto a background collector thread and returns a \texttt{concurrent.\allowbreak futures.\allowbreak Future} in $0.21\text{ ms}$; when overlapped with a single $0.5\text{ s}$ fixation or response screen across 4 workers, calling \texttt{future.\allowbreak result()} for the next 10 rendered stimuli incurs only $0.02\text{--}0.05\text{ ms}$ of foreground wait. For browser-based online studies without server GPUs, \texttt{web/index.html} implements a standalone Three.js WebGL port (\texttt{window.\allowbreak ExoGenAPI.\allowbreak renderBatch} and \texttt{?embed=1} iframe \texttt{postMessage} handlers) capable of rendering $512 \times 512$ batches directly on the participant's client GPU at $\sim 18.0\text{ ms/head}$ ($0.18\text{ s}$ per 10-head block).
+
+For large-scale machine learning corpora, \texttt{scripts/make\_dataset.py} pairs \texttt{AlienRenderPool} with atomic metadata checkpointing (\texttt{vectors.npy}, \texttt{cats.npy}, \texttt{masks.npy}) and automatic 1,000-file directory sharding (\texttt{images/0000/0000000.jpg} when $N \ge 100{,}000$) to prevent POSIX directory-lookup degradation. At standard vision-backbone resolution ($224 \times 224$), 4 workers sustain $39.2\text{ images/s}$ ($25.5\text{ ms/image}$), generating $1{,}000{,}000$ labeled images in $7.09\text{ hours}$ on a single Apple Silicon workstation (Table~\ref{tab:benchmarks}).
+
+\begin{table}[t]
+\centering
+\caption{Empirical rendering latency, parallel throughput, and dataset scaling benchmarks measured on Apple Silicon (\texttt{arm64}, Metal / PyTorch MPS, Blender 5.x \texttt{bpy} + Three.js WebGL).}
+\label{tab:benchmarks}
+\footnotesize
+\setlength{\tabcolsep}{4.8pt}
+\begin{tabularx}{\textwidth}{@{}llccccY@{}}
+\toprule
+Execution Mode & Resolution & Workers & Mesh / Tex. & Latency / Head & Throughput & 10-Head Block / Scaling \\
+\midrule
+Python Eevee Baseline & $384\times 384$ & 1 & High / NumPy & $198.1\text{ ms}$ & $5.0\text{ img/s}$ & $1.981\text{ s}$ sync (PNG) \\
+Python Eevee GPU-Tex & $384\times 384$ & 1 & High / MPS & $95.6\text{ ms}$ & $10.5\text{ img/s}$ & $0.956\text{ s}$ sync (PNG) \\
+Python Eevee Realtime & $384\times 384$ & 1 & Fast / MPS & $68.4\text{ ms}$ & $14.6\text{ img/s}$ & $0.684\text{ s}$ ($8.7+6.5+53.2\text{ ms}$) \\
+Python Eevee Realtime HD & $512\times 512$ & 1 & Fast / MPS & $92.1\text{ ms}$ & $10.9\text{ img/s}$ & $0.921\text{ s}$ sync (JPEG $q=94$) \\
+\texttt{AlienRenderPool} Sync & $384\times 384$ & 4 & Fast / MPS & $45.3\text{ ms}$ & $22.1\text{ img/s}$ & $0.453\text{ s}$ sync 10-stimulus block \\
+\texttt{AlienRenderPool} Async & $384\times 384$ & 4 & Fast / MPS & $0.02\text{--}0.05\text{ ms}^*$ & $22.1\text{ img/s}$ & $0.21\text{ ms}$ enqueue during $0.5\text{ s}$ trial \\
+Dataset Pool (1 Worker) & $224\times 224$ & 1 & Fast / MPS & $67.9\text{ ms}$ & $14.7\text{ img/s}$ & $18.89\text{ h}$ per $10^6$ sharded JPEGs \\
+Dataset Pool (2 Workers) & $224\times 224$ & 2 & Fast / MPS & $37.5\text{ ms}$ & $26.7\text{ img/s}$ & $10.42\text{ h}$ per $10^6$ sharded JPEGs \\
+Dataset Pool (4 Workers) & $224\times 224$ & 4 & Fast / MPS & $25.5\text{ ms}$ & $39.2\text{ img/s}$ & $7.09\text{ h}$ per $10^6$ sharded JPEGs \\
+Browser Three.js WebGL & $512\times 512$ & Client & WebGL & $\sim 18.0\text{ ms}$ & $55.6\text{ img/s}$ & $0.180\text{ s}$ (\texttt{ExoGenAPI.\allowbreak renderBatch}) \\
+\bottomrule
+\end{tabularx}
+\vspace{2pt}
+\par\noindent{\scriptsize $^*$Foreground blocking wait on \texttt{future.result()} when \texttt{prefetch\_block} executes concurrently with a $500\text{ ms}$ behavioural trial screen.}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_throughput_scaling.pdf}
+  \caption{Empirical rendering performance on Apple Silicon (\texttt{arm64} Metal/MPS). (a) Single-worker per-stage breakdown separating 3D mesh deformation, 3D spherical PBR synthesis ($109.0\text{ ms}$ CPU NumPy vs.\ $6.5\text{ ms}$ GPU MPS), and Eevee rasterization + disk I/O. (b) Multi-worker throughput scaling (\texttt{imgs/s}, right axis) and effective foreground latency (\texttt{ms/head}, left axis) across synchronous dataset workers, interactive block rendering, client WebGL, and asynchronous trial prefetch.}
+  \label{fig:throughput}
+\end{figure}
+
+\subsection{OOD-Resilient Hybrid Inverse Architecture (\texttt{HybridEncoder})}
+
+Inverting 2D images back into $(\mathbf{c}, \mathbf{v})$ enables closed-loop analysis of human mental representations (e.g., classification images), brain-decoding reconstructions, and latent interpolations produced by external VAEs or diffusion models. Standard convolutional regressors trained on clean synthetic renders degrade sharply on blurry VAE reconstructions or off-manifold pixel superpositions due to BatchNorm running-statistic shift and unmasked penalties on occluded organs. \texttt{scripts/train\_inverse.py} introduces \texttt{HybridEncoder} (offered in \texttt{small} [$9.08\text{M}$], \texttt{base} [$25.90\text{M}$], and \texttt{large} [$67.84\text{M}$] parameter configurations), combining four architectural components:
+
+First, a four-stage residual backbone uses $7 \times 7$ depthwise convolutions, inverted $4\times$ pointwise GELU bottlenecks, stochastic drop-path, and Group Normalization \citep{wu2020group,liu2022convnet}, eliminating batch-statistic dependence during single-image or OOD inference. Second, feature maps from stage 3 ($14 \times 14$ fine facial tokens at $224\times 224$ input) and stage 4 ($7 \times 7$ global cranial tokens) are projected into a shared embedding space $\mathbb{R}^E$ and queried via multi-head cross-attention by 9 learned anatomical region queries $\mathbf{Q} \in \mathbb{R}^{9 \times E}$ (one per continuous block plus one global bauplan query). Third, each continuous head $b \in \{1, \dots, 8\}$ predicts 15 bounded means $\hat{\boldsymbol{\mu}}_b = \tanh(0.85\,\mathbf{h}_b) \in (-1, 1)^{15}$ and clamped log-variances $\hat{\mathbf{s}}_b = \log\hat{\boldsymbol{\sigma}}_b^2 \in [-5, 2]^{15}$, while 10 linear heads emit logits $\hat{\boldsymbol{\ell}}_j \in \mathbb{R}^{K_j}$ for $\mathbf{c}$. Given observability mask $\mathbf{m} = \texttt{observability\_mask}(\mathbf{v}, \mathbf{c})$, parameters are optimized under a gate-masked heteroscedastic Gaussian negative log-likelihood \citep{kendall2017uncertainties} anchored by direct squared error and label-smoothed ($\alpha = 0.05$) categorical cross-entropy:
+\begin{align}
+  \mathcal{L}_{\text{cont}} &= \frac{\frac{1}{B}\sum_{i=1}^{B}\sum_{d=1}^{120} m_{i,d}\!\left[\frac{1}{2}\Bigl((\hat{\mu}_{i,d} - v_{i,d})^2 e^{-\hat{s}_{i,d}} + \hat{s}_{i,d}\Bigr) + \frac{3}{2}(\hat{\mu}_{i,d} - v_{i,d})^2\right]}{\frac{1}{120 B}\sum_{i=1}^{B}\sum_{d=1}^{120} m_{i,d} + 10^{-6}}, \nonumber \\[4pt]
+  \mathcal{L} &= \mathcal{L}_{\text{cont}} + 0.35\,\frac{1}{10}\sum_{j=1}^{10} \operatorname{CE}_\alpha(\hat{\boldsymbol{\ell}}_j, c_j).
+  \label{eq:hybrid_loss}
+\end{align}
+Accordingly, unobservable dimensions ($m_{i,d} = 0$) incur zero gradient penalty and naturally elicit elevated predictive uncertainty $\hat{\sigma}_{i,d}^2$. Fourth, during streaming training via \texttt{ExoGenDiskDataset} (which maintains constant host RAM on million-image corpora via memory-mapped label arrays), batches undergo an on-the-fly five-stage OOD/VAE corruption curriculum (\texttt{apply\_ood\_vae\_corruptions}): alpha-superposition mixup ($\lambda \in [0.65, 0.95]$) simulating ghosted off-manifold superpositions with propagated observability masks $\tilde{\mathbf{m}} = \max(\mathbf{m}_i, (1-\lambda)\mathbf{m}_{\pi(i)})$, bilinear spatial downsample-upsample bottlenecks ($[36, H/2]$ px), variable Gaussian blur ($\sigma \in [0.6, 2.4]$), photometric gamma/exposure/sensor noise perturbations, and $20\%$ rectangular occlusion cutout.
+
+\section{Discussion and Limitations}
+\label{sec:discussion}
+
+By uniting discrete bauplan topology, bounded continuous craniofacial geometry, 3D spherical PBR optics, and non-anthropomorphic physiological displays within an open-source deterministic generator, EXO-GEN enables experimental designs that are difficult or impossible to execute with human 3DMMs \citep{blanz1999morphable,li2017flame,egger2020morphable} or static rigid Greebles \citep{gauthier1997greeble}. In perceptual and cognitive psychology, investigators can manipulate category diagnosticity ($\mathcal{C} \cup \mathcal{I}_{\text{heur}}$) orthogonally to within-category individuation ($\mathcal{I}_{\text{ind}}$), track norm-based prototype formation and adaptation aftereffects \citep{valentine1991unified,leopold2001prototype} from zero baseline familiarity, and study dynamic state and emotion attribution across radically altered sensory topologies without relying on Western human FACS templates \citep{ekman1978facs,jack2012facial}. In machine learning and computational neuroscience, pairing exact ground-truth $(\mathbf{c}, \mathbf{v}, \mathbf{m})$ labels with \texttt{HybridEncoder} provides an analytical testbed for disentangled representation learning, compositional OOD generalization, and uncertainty-calibrated neural image reconstruction.
+
+Several technical limitations bound the scope of EXO-GEN v0.4. First, geometry is restricted to cranial-cervical portrait busts without articulated shoulders, limbs, or full-body locomotion. Second, while the 10-channel expression model captures affective, autonomic, and orienting displays across diverse oral topologies, it does not model phonetic speech articulation or interior tongue/dental dentition. Third, surface micro-relief and reflectance derive from analytical 3D procedural bases (\texttt{fBM} and \texttt{Worley}) rather than empirical bidirectional texture functions, trading biological scan specificity for infinite resolution continuity and zero licensing or privacy constraints. Finally, although \texttt{AlienRenderPool} saturates single-workstation unified memory at 4 workers ($39.2\text{ images/s}$ at $224\times 224$), scaling to $10^7+$ high-resolution Cycles path-traced images requires multi-node sharding via \texttt{make\_dataset.py --start/--stop}.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

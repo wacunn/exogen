@@ -15,6 +15,8 @@ ap.add_argument("--cats", default=None, help="Optional JSON dict overriding cate
 ap.add_argument("--out", required=True)
 ap.add_argument("--views", type=float, nargs="+", default=[0.0])
 ap.add_argument("--quality", default="draft", choices=["realtime", "preview", "draft", "final"])
+ap.add_argument("--expr", default=None, help="Optional expression name (e.g. flare, coil, flush, gular) or 10-number JSON list")
+ap.add_argument("--intensity", type=float, default=1.0, help="Expression intensity in [0.0, 1.0]")
 ap.add_argument("--engine", default=None, choices=["EEVEE", "CYCLES"])
 ap.add_argument("--size", type=int, default=None)
 ap.add_argument("--samples", type=int, default=None)
@@ -51,10 +53,15 @@ r = AlienRenderer(settings_for(
     lighting=a.lighting,
     device=a.device,
 ))
+expr_val = None
+if a.expr:
+    s_ex = a.expr.strip()
+    expr_val = json.loads(s_ex) if s_ex.startswith(("[", "{")) else s_ex
+
 stem, ext = os.path.splitext(a.out)
 for yaw in a.views:
     path = a.out if len(a.views) == 1 else f"{stem}_yaw{int(yaw):+d}{ext or '.png'}"
-    r.render(v, path, yaw_deg=yaw, cats=cats)
+    r.render(v, path, yaw_deg=yaw, cats=cats, expr=expr_val, intensity=a.intensity)
     print("wrote", path)
 np.save(stem + ".npy", v)
 with open(stem + ".json", "w") as f:

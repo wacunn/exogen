@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+title: "EXO-GEN: A Parametric 3D Morphable Xenomorphology and Continuous Expression Generator"
+message: "If you use EXO-GEN in academic research, datasets, or software, please cite the technical report below."
+type: software
+version: "0.4.0"
+date-released: "2026-12-05"
+url: "https://github.com/wacunn/exogen"
+repository-code: "https://github.com/wacunn/exogen"
+authors:
+  - family-names: "Cunningham"
+    given-names: "William A."
+    affiliation: "Department of Psychology and Department of Computer Science, University of Toronto"
+preferred-citation:
+  type: report
+  title: "EXO-GEN: A Hybrid Categorical-Continuous 3D Morphable Model and Dynamic Expression Space for Out-of-Distribution Face Synthesis"
+  authors:
+    - family-names: "Cunningham"
+      given-names: "William A."
+      affiliation: "Department of Psychology and Department of Computer Science, University of Toronto"
+  institution:
+    name: "University of Toronto"
+  year: 2026
+  url: "https://github.com/wacunn/exogen/blob/main/paper/exogen_tech_report.pdf"
