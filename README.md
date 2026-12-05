@@ -6,7 +6,7 @@ Parametric 3D alien head generator with procedural textures, physically based ma
 | :---: | :---: |
 | ![EXO-GEN Walkthrough Preview](docs/exogen_preview.gif) | ![EXO-GEN Dynamic Expression Pulse](docs/exogen_expression_pulse.gif) |
 
-> **Video Walkthrough (70s, 1080p):** [docs/exogen_walkthrough.mp4](docs/exogen_walkthrough.mp4) &bull; **Technical Report (PDF):** [paper/exogen_tech_report.pdf](paper/exogen_tech_report.pdf)
+> **Video Walkthrough (70s, 1080p):** [docs/exogen_walkthrough.mp4](docs/exogen_walkthrough.mp4) &bull; **Technical Report (PDF):** [paper/exogen_tech_report.pdf](paper/exogen_tech_report.pdf) &bull; **Alienify a Portrait:** [Inverse Encoder & Alienify](#inverse-encoder--portrait-transfer-modelsinverse)
 
 ## How It Works
 
@@ -49,6 +49,7 @@ scripts/make_dataset.py     multi-factor sharded dataset generator (expressions,
 scripts/train_inverse.py    HybridEncoderV2 multi-scale inverse network trainer with live telemetry
 scripts/live_monitor.py     local HTTP monitor streaming batch losses and per-epoch 3D forward(inverse) renders
 scripts/invert.py           image-to-parameter inversion, uncertainty readout, and `--alienify` transfer
+scripts/alienify.py         one-command portrait-to-alien CLI (direct readout, xenotype twins, optional GIF)
 scripts/run_million_scale.sh single-command million-image dataset generation and streaming training
 scripts/build_addon.py      package `dist/exogen_blender_addon.zip`
 models/inverse/             pretrained `HybridEncoderV2` checkpoint (`encoder.pt`), `per_dim.csv`, `summary.json`
@@ -238,14 +239,15 @@ Passing a photograph with `--human-portrait` projects the subject directly into 
 ![Human Portrait Latent Readout and Alienify Transfer](docs/human_alienify_demo.jpg)
 
 ```bash
-# Invert alien stimuli and render side-by-side 3D reconstructions
+# One-command portrait alienify (saves Direct Readout + spire, horned, saurian, abyss twins + sheet)
+python scripts/alienify.py your_photo.jpg --out out/my_alien
+
+# Optional: also render an animated expression pulse GIF of your alienified twin
+python scripts/alienify.py your_photo.jpg --species spire horned --gif gular --out out/my_alien
+
+# General CLI for batch alien/portrait inversion
 python scripts/invert.py --model models/inverse/encoder.pt \
   --images stim_01.png stim_02.png --rerender --out out/inverted
-
-# Inspect direct EXO-GEN latent readout on a human portrait + generate alienified xenotype twins
-python scripts/invert.py --model models/inverse/encoder.pt \
-  --images portrait.jpg --human-portrait --rerender \
-  --alienify spire horned saurian abyss --sheet out/alienify_sheet.jpg --out out/alienified
 ```
 
 ### Multi-Factor Training, Live Visual Monitor & Million-Scale Runs

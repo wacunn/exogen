@@ -8,5 +8,6 @@ data/
 look/
 stimuli/
 inversions/
+alienified/
 models/inverse/encoder_latest.pt
 models/inverse/live_*
