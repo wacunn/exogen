@@ -499,22 +499,28 @@ def main():
     )
 
     # ------------------------------------------------------------------
-    # 2. Benchmark Set 1 (`40k`) & Set 2 (`495k`) on Unseen High-LOD `val_320` & `7k` Holdout
+    # 2. Benchmark Set 1 (`40k`, if present) & Set 2 (`495k`) on Unseen High-LOD `val_320` & `7k` Holdout
     # ------------------------------------------------------------------
-    m_s1, _ = load(a.set1_ckpt, dev=dev)
-    set1_320 = evaluate_encoder(m_s1, X_val320_224, indep, dev)
-    set1_7k = evaluate_encoder(m_s1, X_all7k_224, val_7k_bundle, dev)
-    del m_s1
-
     m_s2, _ = load(a.set2_ckpt, dev=dev)
     set2_320 = evaluate_encoder(m_s2, X_val320_224, indep, dev)
     set2_7k = evaluate_encoder(m_s2, X_all7k_224, val_7k_bundle, dev)
-    del m_s2, X_val320_224, X_all7k_224
+    del m_s2
+
+    if a.set1_ckpt and os.path.exists(a.set1_ckpt):
+        m_s1, _ = load(a.set1_ckpt, dev=dev)
+        set1_320 = evaluate_encoder(m_s1, X_val320_224, indep, dev)
+        set1_7k = evaluate_encoder(m_s1, X_all7k_224, val_7k_bundle, dev)
+        del m_s1
+        s1_line = f"  Set 1 (40k) : med R2={set1_320['median_r2']:.4f} mean R2={set1_320['mean_r2']:.4f} micro20 R2={set1_320['micro20_mean_r2']:.4f} (<0.10: {set1_320['dims_r2_under_0_1']} dims)\n"
+    else:
+        set1_320, set1_7k = None, None
+        s1_line = ""
+    del X_val320_224, X_all7k_224
 
     print(
-        f"[set3] Exact-mask baselines on unseen High-LOD val_320 (2,500 faces):\n"
-        f"  Set 1 (40k) : med R2={set1_320['median_r2']:.4f} mean R2={set1_320['mean_r2']:.4f} micro20 R2={set1_320['micro20_mean_r2']:.4f} (<0.10: {set1_320['dims_r2_under_0_1']} dims)\n"
-        f"  Set 2 (495k): med R2={set2_320['median_r2']:.4f} mean R2={set2_320['mean_r2']:.4f} micro20 R2={set2_320['micro20_mean_r2']:.4f} (<0.10: {set2_320['dims_r2_under_0_1']} dims)",
+        f"[set3] Exact-mask baselines on unseen High-LOD val_320 ({len(X_val320_320):,} faces):\n"
+        f"{s1_line}"
+        f"  Set 2 (init): med R2={set2_320['median_r2']:.4f} mean R2={set2_320['mean_r2']:.4f} micro20 R2={set2_320['micro20_mean_r2']:.4f} (<0.10: {set2_320['dims_r2_under_0_1']} dims)",
         flush=True,
     )
 
@@ -592,9 +598,9 @@ def main():
     n_params_m = round(sum(p.numel() for p in model.parameters()) / 1e6, 2)
 
     s2_clean = {k: v for k, v in set2_320.items() if k not in ("r2_vec", "mae_vec")}
-    s1_clean = {k: v for k, v in set1_320.items() if k not in ("r2_vec", "mae_vec")}
+    s1_clean = {k: v for k, v in set1_320.items() if k not in ("r2_vec", "mae_vec")} if set1_320 else None
     s2_7k_clean = {k: v for k, v in set2_7k.items() if k not in ("r2_vec", "mae_vec")}
-    s1_7k_clean = {k: v for k, v in set1_7k.items() if k not in ("r2_vec", "mae_vec")}
+    s1_7k_clean = {k: v for k, v in set1_7k.items() if k not in ("r2_vec", "mae_vec")} if set1_7k else None
 
     step_history: list[dict] = []
     val_history: list[dict] = [
@@ -777,12 +783,12 @@ def main():
                 w = csv.writer(f)
                 w.writerow(["dim", "name", "category", "set1_40k_r2", "set2_495k_r2", "set3_highlod_r2", "delta_vs_set2", "mae_masked", "val_active_frac"])
                 for d in range(N_DIMS):
-                    r1 = float(set1_320["r2_vec"][d])
+                    r1_str = f"{float(set1_320['r2_vec'][d]):.4f}" if set1_320 else ""
                     r2 = float(set2_320["r2_vec"][d])
                     r3 = float(m_320["r2_vec"][d])
                     w.writerow([
                         d, DIM_NAMES[d], DIM_CATEGORY[d],
-                        f"{r1:.4f}", f"{r2:.4f}", f"{r3:.4f}", f"{r3 - r2:+.4f}",
+                        r1_str, f"{r2:.4f}", f"{r3:.4f}", f"{r3 - r2:+.4f}",
                         f"{m_320['mae_vec'][d]:.4f}", f"{indep['M'][:, d].mean():.3f}",
                     ])
 

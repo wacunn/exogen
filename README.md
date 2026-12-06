@@ -54,7 +54,9 @@ scripts/train_set3_highlod.py dual-scale foveal 320x320 continual trainer target
 scripts/live_monitor.py     local HTTP monitor streaming losses, matched reconstructions, and causal cards
 scripts/invert.py           image-to-parameter inversion, causal re-posing/emotions, and `--alienify` transfer
 scripts/causal_reconstruct.py causal `do(...)` frontalization, 3D rotation, emotion transfer, and GT benchmark
+scripts/evaluate_inversion.py standalone unseen High-LOD per-dim R^2 benchmark & Cycles demo-sheet evaluator
 scripts/alienify.py         one-command portrait-to-alien CLI (direct readout, xenotype twins, optional GIF)
+scripts/reproduce_set3_pipeline.sh end-to-end 3-stage training (Set 1 -> Set 2 -> Set 3) & causal benchmark
 scripts/run_million_scale.sh single-command million-image dataset generation and streaming training
 scripts/build_addon.py      package `dist/exogen_blender_addon.zip`
 models/inverse/             pretrained `HybridEncoderV2Foveal` (`encoder.pt`), per-stage summaries, `per_dim.csv`
@@ -305,22 +307,28 @@ python scripts/invert.py --model models/inverse/encoder.pt \
   --images stim_01.png stim_02.png --rerender --out out/inverted
 ```
 
-### Multi-Factor Training, Live Visual Monitor & Million-Scale Runs
+### Reproducing Evaluation, Multi-Stage Training & Million-Scale Runs
 
 ```bash
-# Start the live browser monitor (loss curves + per-epoch Forward(Inverse) 3D re-renders)
-python scripts/live_monitor.py --model-dir models/inverse --port 8765
+# 1. Reproduce unseen High-LOD per-dim R^2 + Cycles demo sheet directly from shipped `encoder.pt` (zero pre-existing data needed)
+python scripts/evaluate_inversion.py --model models/inverse/encoder.pt \
+  --render-unseen 2500 --workers 4 --demo-sheet out_eval/inversion_demo_sheet.png --out out_eval/
 
-# Render a multi-factor dataset and train HybridEncoderV2 on Apple Metal (MPS) or CUDA
+# 2. Reproduce the full 3-stage training pipeline from scratch (Set 1 -> Set 2 -> Set 3 + unseen & causal benchmarks)
+bash scripts/reproduce_set3_pipeline.sh
+
+# 3. Start the live browser monitor (loss curves + Matched Recon + Causal Face-On / 3D Rotation / Novel Emotion cards)
+python scripts/live_monitor.py --model-dir models/inverse_set3 \
+  --baseline-model models/inverse/encoder_v2_495k.pt --port 8765
+
+# 4. Individual stage commands (Anchor -> Continual 224px -> Set 3 320px Dual-Scale Foveal)
 python scripts/make_dataset.py --out data/train_v04 --n 45000 --size 224 --engine EEVEE --samples 6 --fast --format jpg --workers 8
-python scripts/train_inverse.py --data data/train_v04 --out models/inverse --arch base --epochs 26 --batch 128
+python scripts/train_inverse.py --data data/train_v04 --out models/inverse_set1 --arch base --epochs 26 --batch 128
 
-# Continual ad-hoc shard streaming + experience-replay training (25% anchor replay + 75% fresh shards)
-python scripts/adhoc_producer.py --stream-dir data/stream_shards --shard-size 4000 --size 224 --workers 4 &
-python scripts/train_continual_v2.py --anchor-data data/train_v04 --stream-dir data/stream_shards \
-  --init-ckpt models/inverse/encoder_v2_initial_40k.pt --out models/inverse_continual --rounds 80
+python scripts/adhoc_highlod_set3.py --stream-dir data/v3_pipeline/set3_highlod_shards --shard-size 2000 --target-new 80000 --size 320 --texture-size 1024 --workers 4 &
+python scripts/train_set3_highlod.py --out models/inverse_set3 --promote-default models/inverse/encoder.pt --rounds 36 --size 320
 
-# Turnkey 1,000,000-image sharded generation + streaming training (safe Ctrl-C resume)
+# 5. Turnkey 1,000,000-image sharded generation + streaming training (safe Ctrl-C resume)
 bash scripts/run_million_scale.sh 1000000 8 large 24
 ```
 
