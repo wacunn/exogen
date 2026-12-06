@@ -115,7 +115,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     width: 100%; aspect-ratio: 1 / 1; object-fit: cover;
     border-radius: 8px; border: 1px solid var(--border); background: #090c12;
   }
-  .img-tag { font-weight: 600; font-size: 11.5px; display: flex; justify-content: space-between; gap: 4px; }
+  .img-tag { font-weight: 600; font-size: 11px; display: flex; justify-content: space-between; gap: 4px; white-space: nowrap; }
   .img-sub { color: var(--muted); font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, monospace; }
   .inspector { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .sec-title {
@@ -200,6 +200,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <script>
 let selectedEpoch = "latest";
 let lastRenderedKey = "";
+let serverBootId = null;
 
 function fmtTime(sec) {
   if (sec == null || !isFinite(sec)) return "--";
@@ -330,32 +331,33 @@ function renderSnapshot(snap) {
     const row = document.createElement("div");
     row.className = "spec-row" + (isHuman && hasBase ? " human-with-base" : (!hasBase ? " no-base" : ""));
 
+    const qv = (u) => u ? (u.includes("?") ? `${u}&t=${snap.ts}` : `${u}?v=${snap.ts}`) : "";
     const inCol = `
       <div class="img-col">
         <div class="img-tag"><span>${item.title}</span><span style="color:var(--cyan)">Input</span></div>
-        <img src="${item.input_url}" alt="input" />
+        <img src="${qv(item.input_url)}" alt="input" />
         <div class="img-sub">${item.input_sub}</div>
       </div>`;
 
     const baseCol = hasBase ? `
       <div class="img-col">
         <div class="img-tag"><span>Initial 40.5k v2</span><span style="color:var(--rose)">Baseline</span></div>
-        <img src="${item.v2_url}" alt="v2 baseline" />
+        <img src="${qv(item.v2_url)}" alt="v2 baseline" />
         <div class="img-sub">${item.v2_sub}</div>
       </div>` : "";
 
     const stageTag = snap.stage === "stage2_refined" ? "Refined" : "Continual v2+";
     const fwdCol = `
       <div class="img-col">
-        <div class="img-tag"><span>What Model Sees (Rd ${snap.epoch})</span><span style="color:var(--emerald)">${stageTag}</span></div>
-        <img src="${item.rerender_url}?v=${snap.ts}" alt="rerender" />
+        <div class="img-tag"><span>Model Sees (Rd ${snap.epoch})</span><span style="color:var(--emerald)">${stageTag}</span></div>
+        <img src="${qv(item.rerender_url)}" alt="rerender" />
         <div class="img-sub">${item.rerender_sub}</div>
       </div>`;
 
     const alienCol = isHuman && item.alien_url ? `
       <div class="img-col">
         <div class="img-tag"><span>Alienified (spire)</span><span style="color:var(--violet)">Xenotype</span></div>
-        <img src="${item.alien_url}?v=${snap.ts}" alt="alienified" />
+        <img src="${qv(item.alien_url)}" alt="alienified" />
         <div class="img-sub">${item.alien_sub}</div>
       </div>` : "";
 
@@ -413,6 +415,13 @@ async function poll() {
   try {
     const r = await fetch("/api/state", { cache: "no-store" });
     const data = await r.json();
+    if (data.boot_id) {
+      if (serverBootId && serverBootId !== data.boot_id) {
+        window.location.reload();
+        return;
+      }
+      serverBootId = data.boot_id;
+    }
     const t = data.telemetry || {};
     const v2b = t.v2_baseline || null;
 
@@ -515,8 +524,17 @@ class MonitorState:
         self.snap_path = os.path.join(self.model_dir, "live_snapshots.json")
         self.baseline_model = baseline_model
         self.human_image = human_image
+        self.boot_id = f"{int(time.time())}_{os.getpid()}"
         self.snapshots: dict[str, dict] = {}
         self.epochs: list[int] = []
+        if os.path.exists(self.snap_path):
+            try:
+                with open(self.snap_path) as f:
+                    sd = json.load(f)
+                self.epochs = list(sd.get("epochs", []))
+                self.snapshots = dict(sd.get("snapshots", {}))
+            except Exception:
+                pass
         self.v2_cache: dict[int | str, dict] = {}
         self._stop = False
 
@@ -547,6 +565,7 @@ class MonitorState:
             except Exception:
                 pass
         return dict(
+            boot_id=self.boot_id,
             telemetry=self.read_telemetry(),
             epochs=epochs,
             snapshots=snapshots,
@@ -778,8 +797,8 @@ def _watcher_loop(model_dir: str, baseline_model: str | None, human_image: str |
 
     refs_path = os.path.join(state.model_dir, "live_val_refs.json")
     ckpt_path = os.path.join(state.model_dir, "encoder_latest.pt")
-    did_init_baseline = False
-    last_ckpt_epoch = -1
+    did_init_baseline = "0" in state.snapshots
+    last_ckpt_epoch = max(state.epochs) if state.epochs else -1
 
     while not state._stop:
         if not os.path.exists(refs_path):
@@ -854,6 +873,7 @@ def run_server(model_dir: str, port: int = 8765, baseline_model: str | None = No
                 body = HTML_PAGE.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -878,7 +898,7 @@ def run_server(model_dir: str, port: int = 8765, baseline_model: str | None = No
                         data = f.read()
                     self.send_response(200)
                     self.send_header("Content-Type", ctype)
-                    self.send_header("Cache-Control", "max-age=60")
+                    self.send_header("Cache-Control", "no-store")
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
