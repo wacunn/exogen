@@ -9,12 +9,14 @@ Supports:
     and decoded expression state while projecting species/bauplan traits onto target alien xenotypes.
 
 Examples:
-  # Direct inversion + 3D re-render
-  python scripts/invert.py --model models/inverse/encoder.pt --images face.jpg --rerender --out out_inv/
+  # Direct inversion + (a) matched 3D re-render + (b) causal frontalization, novel rotations, and novel emotions
+  python scripts/invert.py --model models/inverse/encoder.pt --images face.jpg --rerender \
+    --frontalize --novel-poses=-28,+2 +28,+2 --novel-expressions flare gular cant \
+    --sheet out_inv/causal_sheet.jpg --out out_inv/
 
   # Inspect what the encoder sees on a human portrait AND generate alienified twins + comparison sheet
-  python scripts/invert.py --model models/inverse/encoder.pt --images portrait.png --rerender \
-    --alienify spire horned saurian abyss --sheet out_inv/alienify_sheet.jpg --out out_inv/
+  python scripts/invert.py --model models/inverse/encoder.pt --images portrait.png --human-portrait --rerender \
+    --frontalize --alienify spire horned saurian abyss --sheet out_inv/alienify_sheet.jpg --out out_inv/
 """
 from __future__ import annotations
 
@@ -32,7 +34,7 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
 
-from exogen.expressions import EXPRESSION_LABELS, EXPRESSION_NAMES, N_EXPRESSIONS
+from exogen.expressions import EXPRESSION_LABELS, EXPRESSION_NAMES, N_EXPRESSIONS, normalize_expr
 from exogen.latent import (
     CAT_NAMES,
     CAT_OPTIONS,
@@ -44,7 +46,7 @@ from exogen.latent import (
     sample_genome,
 )
 from exogen.render import LIGHT_PRESET_NAMES
-from train_inverse import Encoder, HybridEncoder, HybridEncoderV2, device
+from train_inverse import Encoder, HybridEncoder, HybridEncoderV2, HybridEncoderV2Foveal, device
 
 DEFAULT_ALIENIFY_SPECIES = ["spire", "horned", "saurian", "abyss"]
 
@@ -56,7 +58,15 @@ def load(model_path: str, dev: torch.device | None = None):
     dev = dev or device()
     ck = torch.load(model_path, map_location="cpu", weights_only=False)
     kind = ck.get("kind")
-    if kind == "hybrid_v2":
+    if kind == "hybrid_v2_foveal":
+        m = HybridEncoderV2Foveal(
+            arch=ck.get("arch", "base"),
+            cat_sizes=ck.get("cat_sizes", [len(CAT_OPTIONS[c]) for c in CAT_NAMES]),
+            n_expr=ck.get("n_expr", N_EXPRESSIONS),
+        )
+        sd = {k: v.float() if torch.is_tensor(v) and v.is_floating_point() else v for k, v in ck["state"].items()}
+        m.load_state_dict(sd)
+    elif kind == "hybrid_v2":
         m = HybridEncoderV2(
             arch=ck.get("arch", "base"),
             cat_sizes=ck.get("cat_sizes", [len(CAT_OPTIONS[c]) for c in CAT_NAMES]),
@@ -148,7 +158,7 @@ def invert_full(
     kind = ck.get("kind")
 
     with torch.no_grad():
-        if kind == "hybrid_v2":
+        if kind in ("hybrid_v2", "hybrid_v2_foveal"):
             out = model.forward_dict(x)
             return _unpack_v2_dict(out)
 
@@ -308,6 +318,144 @@ def save_labeled_sheet(rows: list[list[tuple[Image.Image, str, str]]], out_path:
         canvas.save(out_path)
 
 
+def parse_pose_spec(spec: str) -> tuple[float, float, float]:
+    """Parse `'yaw'`, `'yaw,pitch'`, or `'yaw,pitch,roll'` (degrees) into `(yaw, pitch, roll)`."""
+    parts = [float(x.strip()) for x in spec.split(",") if x.strip()]
+    if len(parts) == 1:
+        return (parts[0], 1.0, 0.0)
+    if len(parts) == 2:
+        return (parts[0], parts[1], 0.0)
+    if len(parts) == 3:
+        return (parts[0], parts[1], parts[2])
+    raise ValueError(f"Invalid pose spec {spec!r}; expected 'yaw', 'yaw,pitch', or 'yaw,pitch,roll'")
+
+
+def parse_expr_spec(spec: str, default_intensity: float = 0.85) -> tuple[str, np.ndarray, float]:
+    """Parse `'flare'`, `'gular:0.9'`, or `'neutral'` into `(label, expr_vec_10d, intensity)`."""
+    s = spec.strip().lower()
+    if ":" in s:
+        name, w_str = s.split(":", 1)
+        w = float(np.clip(float(w_str), 0.0, 1.0))
+    else:
+        name, w = s, float(default_intensity)
+    if name in ("neutral", "none"):
+        return ("neutral", np.zeros(N_EXPRESSIONS, dtype=np.float32), 0.0)
+    vec = normalize_expr(name, intensity=w)
+    return (name, vec, w)
+
+
+def render_causal_turntable_gif(
+    renderer,
+    v: np.ndarray,
+    cats: dict[str, str],
+    out_path: str,
+    input_img: Image.Image | None = None,
+    gt_genome: tuple[np.ndarray, dict[str, str]] | None = None,
+    expr_pair: tuple[str, str] = ("flare", "gular"),
+    yaw_amp: float = 28.0,
+    n_frames: int = 32,
+    fps: int = 16,
+    lighting: str = "studio",
+    background: tuple[float, float, float] = (0.02, 0.025, 0.03),
+    input_subtitle: str = "Single static 2D input",
+) -> str:
+    """Synthesize a seamless 3D turntable + counterfactual expression `.gif` from a decoded genome."""
+    import math
+    import tempfile
+
+    sz = renderer.s.size
+    header_h = 44
+    pad = 8
+    f_title = _load_font(14)
+    f_sub = _load_font(11)
+
+    in_thumb = None
+    if input_img is not None:
+        in_thumb = _center_square_crop(input_img.convert("RGB")).resize((sz, sz), Image.LANCZOS)
+
+    e1_vec = normalize_expr(expr_pair[0], intensity=1.0)
+    e2_vec = normalize_expr(expr_pair[1], intensity=1.0)
+    img_ext = ".jpg" if renderer.s.file_format.upper() in ("JPG", "JPEG") else ".png"
+
+    frames_pil: list[Image.Image] = []
+    with tempfile.TemporaryDirectory() as td:
+        for fi in range(n_frames):
+            u = fi / float(n_frames)
+            theta = 2.0 * math.pi * u
+            yaw = yaw_amp * math.sin(theta)
+            pitch = 1.0 + 4.5 * math.sin(2.0 * theta)
+
+            if 0.20 <= u <= 0.56:
+                w = 0.88 * (math.sin(math.pi * (u - 0.20) / 0.36) ** 2)
+                e_cur = e1_vec * float(w)
+                e_lbl = f"{expr_pair[0]}:{w:.2f}" if w >= 0.08 else "neutral"
+            elif 0.60 <= u <= 0.94:
+                w = 0.88 * (math.sin(math.pi * (u - 0.60) / 0.34) ** 2)
+                e_cur = e2_vec * float(w)
+                e_lbl = f"{expr_pair[1]}:{w:.2f}" if w >= 0.08 else "neutral"
+            else:
+                e_cur = np.zeros(N_EXPRESSIONS, dtype=np.float32)
+                e_lbl = "neutral"
+
+            fp_pred = os.path.join(td, f"pred_{fi:04d}{img_ext}")
+            renderer.render(
+                v, fp_pred, yaw_deg=yaw, pitch_deg=pitch, roll_deg=0.0,
+                cats=cats, expr=e_cur, lighting=lighting, background=background,
+            )
+            im_pred = Image.open(fp_pred).convert("RGB")
+
+            panels: list[tuple[Image.Image, str, str]] = []
+            if in_thumb is not None:
+                panels.append((in_thumb, "Raw 2D Input (Fixed)", input_subtitle))
+            panels.append((
+                im_pred,
+                "Causal Latent Intervention",
+                f"do(yaw={yaw:+.0f} deg, expr={e_lbl})",
+            ))
+
+            if gt_genome is not None:
+                v_gt, c_gt = gt_genome
+                fp_gt = os.path.join(td, f"gt_{fi:04d}{img_ext}")
+                renderer.render(
+                    v_gt, fp_gt, yaw_deg=yaw, pitch_deg=pitch, roll_deg=0.0,
+                    cats=c_gt, expr=e_cur, lighting=lighting, background=background,
+                )
+                im_gt = Image.open(fp_gt).convert("RGB")
+                panels.append((
+                    im_gt,
+                    "True 3D Identity (Unseen)",
+                    f"true @ yaw={yaw:+.0f} deg, {e_lbl}",
+                ))
+
+            n_p = len(panels)
+            w_tot = pad + n_p * (sz + pad)
+            h_tot = header_h + sz + 2 * pad
+            canvas = Image.new("RGB", (w_tot, h_tot), (13, 16, 22))
+            dr = ImageDraw.Draw(canvas)
+            for pi, (pim, ptitle, psub) in enumerate(panels):
+                x0 = pad + pi * (sz + pad)
+                canvas.paste(pim, (x0, header_h + pad))
+                dr.text((x0 + 4, 6), ptitle, fill=(236, 241, 248), font=f_title)
+                dr.text((x0 + 4, 25), psub[:44], fill=(138, 158, 182), font=f_sub)
+            frames_pil.append(canvas)
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    dur_ms = max(25, int(round(1000.0 / max(1, fps))))
+    ext_out = os.path.splitext(out_path)[1].lower()
+    if ext_out == ".webp":
+        frames_pil[0].save(out_path, save_all=True, append_images=frames_pil[1:], duration=dur_ms, loop=0, quality=90)
+    else:
+        # Build a shared 256-color palette sampled across frames (neutral + expressive) to prevent hue banding
+        sample_idxs = sorted({0, n_frames // 3, (2 * n_frames) // 3})
+        strip = Image.new("RGB", (frames_pil[0].width, frames_pil[0].height * len(sample_idxs)))
+        for si, fidx in enumerate(sample_idxs):
+            strip.paste(frames_pil[fidx], (0, si * frames_pil[0].height))
+        pal = strip.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
+        q_frames = [im.quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG) for im in frames_pil]
+        q_frames[0].save(out_path, save_all=True, append_images=q_frames[1:], duration=dur_ms, loop=0, optimize=False)
+    return out_path
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
@@ -323,21 +471,56 @@ if __name__ == "__main__":
     ap.add_argument("--sheet", default=None, help="optional path to save a labeled multi-column comparison sheet")
     ap.add_argument("--human-portrait", action="store_true",
                     help="trim wide shoulder/shirt margins on real head-and-shoulders portraits to match EXO-GEN bust framing")
-    ap.add_argument("--neutral-pose", action="store_true", help="re-render at canonical frontal pose instead of estimated pose")
+    ap.add_argument("--neutral-pose", action="store_true", help="re-render primary output at canonical frontal pose instead of estimated pose")
+    ap.add_argument(
+        "--frontalize",
+        action="store_true",
+        help="causal intervention (b1): also render canonical Face-On Neutral (yaw=0, pitch=1, roll=0, expr=0, studio light)",
+    )
+    ap.add_argument(
+        "--novel-poses",
+        nargs="*",
+        default=None,
+        help="causal 3D pose interventions 'yaw' or 'yaw,pitch[,roll]' in deg (default if flag passed empty: -28,2 +28,2)",
+    )
+    ap.add_argument(
+        "--novel-expressions",
+        nargs="*",
+        default=None,
+        help="causal expression interventions 'name[:intensity]' (default if flag passed empty: flare gular cant clench)",
+    )
+    ap.add_argument(
+        "--turntable-gif",
+        action="store_true",
+        help="synthesize a 3D turntable + counterfactual expression animated .gif from each single 2D input image",
+    )
     ap.add_argument("--render-size", type=int, default=384)
     ap.add_argument("--samples", type=int, default=24)
     ap.add_argument("--engine", default="CYCLES", choices=["CYCLES", "EEVEE"])
     ap.add_argument("--device", default="AUTO")
+    ap.add_argument("--texture-backend", default="auto", choices=["auto", "gpu", "numpy"])
     a = ap.parse_args()
 
     alien_species: list[str] = []
     if a.alienify is not None:
         alien_species = a.alienify if len(a.alienify) > 0 else list(DEFAULT_ALIENIFY_SPECIES)
 
+    novel_poses: list[tuple[float, float, float]] = []
+    if a.novel_poses is not None:
+        raw_poses = a.novel_poses if len(a.novel_poses) > 0 else ["-28,2", "+28,2"]
+        novel_poses = [parse_pose_spec(s) for s in raw_poses]
+
+    novel_exprs: list[tuple[str, np.ndarray, float]] = []
+    if a.novel_expressions is not None:
+        raw_exprs = a.novel_expressions if len(a.novel_expressions) > 0 else ["flare", "gular", "cant", "clench"]
+        novel_exprs = [parse_expr_spec(s) for s in raw_exprs]
+
+    needs_render = bool(a.rerender or alien_species or a.frontalize or novel_poses or novel_exprs or a.turntable_gif)
+
     os.makedirs(a.out, exist_ok=True)
     model, ck = load(a.model)
     r = None
-    if a.rerender or alien_species or ck.get("_refiner") is not None:
+    if needs_render:
         from exogen.render import AlienRenderer, RenderSettings
         r = AlienRenderer(
             RenderSettings(
@@ -345,6 +528,7 @@ if __name__ == "__main__":
                 samples=a.samples,
                 engine=a.engine,
                 device=a.device,
+                texture_backend=a.texture_backend,
                 lighting="portrait",
             )
         )
@@ -352,7 +536,7 @@ if __name__ == "__main__":
     sheet_rows = []
     for p in a.images:
         src_img = Image.open(p)
-        res = invert_full(model, ck, src_img, portrait_framing=a.human_portrait, refine_renderer=r)
+        res = invert_full(model, ck, src_img, portrait_framing=a.human_portrait)
         v, cats, expr = res["vector"], res["cats"], res["expression"]
         pose = res["pose_deg"]
         stem = os.path.splitext(os.path.basename(p))[0]
@@ -387,7 +571,7 @@ if __name__ == "__main__":
         pitch_r = 1.0 if a.neutral_pose else pose["pitch"]
         roll_r = 0.0 if a.neutral_pose else pose["roll"]
 
-        if r and (a.rerender or alien_species):
+        if r and (a.rerender or alien_species or a.frontalize or novel_poses or novel_exprs):
             rp = os.path.join(a.out, f"{stem}_rerender.png")
             r.render(v, rp, yaw_deg=yaw_r, pitch_deg=pitch_r, roll_deg=roll_r, cats=cats, expr=expr, lighting=res["lighting"])
             re_im = Image.open(rp).convert("RGB")
@@ -399,7 +583,55 @@ if __name__ == "__main__":
             pair.paste(re_im, (a.render_size, 0))
             pair.save(os.path.join(a.out, f"{stem}_pair.png"))
             bau_sub = f"{cats['eye_count']}/{cats['eye_type']}, {cats['nose_type']}, {cats['mouth_type']}"
-            row_cells.append((re_im, "Direct Latent Projection", bau_sub))
+            row_cells.append((re_im, "(a) Matched Reconstruction", bau_sub))
+
+        if r and a.frontalize:
+            fp_front = os.path.join(a.out, f"{stem}_face_on_neutral.png")
+            r.render(
+                v, fp_front, yaw_deg=0.0, pitch_deg=1.0, roll_deg=0.0,
+                cats=cats, expr=np.zeros(N_EXPRESSIONS, dtype=np.float32), lighting="studio",
+            )
+            row_cells.append((
+                Image.open(fp_front).convert("RGB"),
+                "(b) Face-On Neutral",
+                "do(yaw=0, expr=neutral, studio)",
+            ))
+
+        if r and novel_poses:
+            for pi, (nyaw, npitch, nroll) in enumerate(novel_poses):
+                fp_pose = os.path.join(a.out, f"{stem}_pose_{pi}_{int(round(nyaw)):+d}deg.png")
+                r.render(
+                    v, fp_pose, yaw_deg=nyaw, pitch_deg=npitch, roll_deg=nroll,
+                    cats=cats, expr=np.zeros(N_EXPRESSIONS, dtype=np.float32), lighting="studio",
+                )
+                row_cells.append((
+                    Image.open(fp_pose).convert("RGB"),
+                    f"(b) Rotated {nyaw:+.0f} deg",
+                    f"do(yaw={nyaw:+.0f}, pitch={npitch:+.0f}, neutral)",
+                ))
+
+        if r and novel_exprs:
+            for ename, evec, ew in novel_exprs:
+                fp_ex = os.path.join(a.out, f"{stem}_expr_{ename}.png")
+                r.render(
+                    v, fp_ex, yaw_deg=0.0, pitch_deg=1.0, roll_deg=0.0,
+                    cats=cats, expr=evec, lighting="studio",
+                )
+                lbl_pretty = EXPRESSION_LABELS.get(ename, ename.title())
+                row_cells.append((
+                    Image.open(fp_ex).convert("RGB"),
+                    f"(b) {lbl_pretty}",
+                    f"do(expr={ename}:{ew:.2f}, yaw=0)",
+                ))
+
+        if r and a.turntable_gif:
+            gif_out = os.path.join(a.out, f"{stem}_causal_turntable.gif")
+            render_causal_turntable_gif(
+                r, v, cats, gif_out,
+                input_img=_center_square_crop(src_img, portrait_framing=a.human_portrait),
+                input_subtitle=f"est: {expr_tag} | yaw {pose['yaw']:+.0f} deg",
+            )
+            print(f"Saved causal 3D turntable GIF -> {gif_out}")
 
         if r and alien_species:
             for sp in alien_species:

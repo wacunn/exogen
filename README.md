@@ -6,7 +6,7 @@ Parametric 3D alien head generator with procedural textures, physically based ma
 | :---: | :---: |
 | ![EXO-GEN Walkthrough Preview](docs/exogen_preview.gif) | ![EXO-GEN Dynamic Expression Pulse](docs/exogen_expression_pulse.gif) |
 
-> **Video Walkthrough (70s, 1080p):** [docs/exogen_walkthrough.mp4](docs/exogen_walkthrough.mp4) &bull; **Technical Report (PDF):** [paper/exogen_tech_report.pdf](paper/exogen_tech_report.pdf) &bull; **Alienify a Portrait:** [Inverse Encoder & Alienify](#inverse-encoder--portrait-transfer-modelsinverse)
+> **Video Walkthrough (70s, 1080p):** [docs/exogen_walkthrough.mp4](docs/exogen_walkthrough.mp4) &bull; **Technical Report (PDF):** [paper/exogen_tech_report.pdf](paper/exogen_tech_report.pdf) &bull; **Causal Counterfactuals:** [Frontalize, Rotate & Re-Express](#causal-latent-manipulation-frontalization-novel-views--expression-transfer) &bull; **Alienify a Portrait:** [Inverse Encoder & Alienify](#inverse-encoder--portrait-transfer-modelsinverse)
 
 ## How It Works
 
@@ -47,14 +47,17 @@ scripts/render_expressions.py render expression matrices, intensity sweeps, and 
 scripts/render_vector.py    render a single parameter vector or JSON file from the CLI
 scripts/make_dataset.py     multi-factor sharded dataset generator (expressions, lighting, pose, mutations)
 scripts/adhoc_producer.py   background ad-hoc shard producer streaming multi-factor faces during training
-scripts/train_inverse.py    HybridEncoderV2 multi-scale inverse network trainer with live telemetry
+scripts/adhoc_highlod_set3.py pure 320x320 High-LOD (224x168 mesh, 1024px PBR) shard producer for Set 3
+scripts/train_inverse.py    HybridEncoderV2 & HybridEncoderV2Foveal inverse networks with live telemetry
 scripts/train_continual_v2.py continual replay trainer with anchor replay and zero-leakage holdout isolation
-scripts/live_monitor.py     local HTTP monitor streaming batch losses and per-epoch 3D forward(inverse) renders
-scripts/invert.py           image-to-parameter inversion, uncertainty readout, and `--alienify` transfer
+scripts/train_set3_highlod.py dual-scale foveal 320x320 continual trainer targeting fine micro-anatomy
+scripts/live_monitor.py     local HTTP monitor streaming losses, matched reconstructions, and causal cards
+scripts/invert.py           image-to-parameter inversion, causal re-posing/emotions, and `--alienify` transfer
+scripts/causal_reconstruct.py causal `do(...)` frontalization, 3D rotation, emotion transfer, and GT benchmark
 scripts/alienify.py         one-command portrait-to-alien CLI (direct readout, xenotype twins, optional GIF)
 scripts/run_million_scale.sh single-command million-image dataset generation and streaming training
 scripts/build_addon.py      package `dist/exogen_blender_addon.zip`
-models/inverse/             pretrained `HybridEncoderV2` checkpoint (`encoder.pt`), `per_dim.csv`, `summary.json`
+models/inverse/             pretrained `HybridEncoderV2Foveal` (`encoder.pt`), per-stage summaries, `per_dim.csv`
 paper/                      LaTeX source, figures, and compiled PDF technical report
 CITATION.cff                academic citation metadata
 LICENSE                     academic & open research software license
@@ -226,13 +229,63 @@ python scripts/render_expressions.py --out renders/expr_demo --species saurian -
 
 ## Inverse Encoder & Portrait Transfer (`models/inverse/`)
 
-`HybridEncoderV2` (`scripts/train_inverse.py` & `scripts/train_continual_v2.py`, `26.8M` parameters), trained via continual experience replay across `494,500` unique multi-factor specimens (`~3.0M` presentations) and evaluated on `7,000` strictly unseen holdout specimens (`5,600` unseen identities, zero identity overlap), maps a single `224x224` RGB image back to:
+`HybridEncoderV2Foveal` (`scripts/train_inverse.py` & `scripts/train_set3_highlod.py`, `31.9M` parameters, `models/inverse/encoder.pt`) combines a `224x224` multi-scale global/bauplan stream with a `320x320` foveal convolutional pyramid and localized facial-zone luminance/specular/high-frequency statistics (`574,500+` unique generated faces across three cumulative training stages, evaluated with zero identity overlap):
 
-1. **10 discrete bauplan posteriors** (`95.5%` mean unseen-identity accuracy; `99.9%` horn type, `99.9%` tendril type, `99.7%` eye count, `99.2%` nose type, `97.5%` bust type, `96.5%` mouth type, `93.3%` ear type, `92.1%` eye type, `91.5%` integument, `85.2%` bioluminescent pattern).
-2. **120 continuous parameters and per-dimension uncertainties** (`median R² = 0.576`, `mean R² = 0.523`, `MAE = 0.262`, with `56` dimensions above `R² = 0.60` and `29` above `R² = 0.80` across observability-gated traits under random 3D poses, 4 lighting presets, varied backdrops, and active expressions; `r = 0.898` cross-condition identity correlation on unseen individuals).
-3. **10 continuous expression intensities** (`mean R² = 0.651`, `overall MAE = 0.045`, `active MAE = 0.180`) plus auxiliary 3D head pose (`0.76°` yaw MAE) and illumination preset (`99.9%`).
+| Weight Set | Input / Architecture | Unique Pool | Unseen High-LOD Med $R^2$ | Mean $R^2$ | Micro-20 Mean $R^2$ | Bauplan Acc | Expression $R^2$ | Yaw MAE |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Set 1** (`summary_40k.json`) | `224x224` `HybridEncoderV2` | `40,500` | `0.440` | `0.435` | `0.020` | `93.4%` | `0.492` | `1.27°` |
+| **Set 2** (`summary_495k.json`) | `224x224` `HybridEncoderV2` | `494,500` | `0.599` | `0.538` | `0.085` | `95.8%` | `0.645` | `0.75°` |
+| **Set 3** (`encoder.pt`, `summary_set3.json`) | `320x320` `HybridEncoderV2Foveal` | `574,500+` (`+80k` `1024px` High-LOD) | **`0.610`** (peak `0.611`) | **`0.549`** | **`0.099`** | **`96.0%`** | **`0.668`** | **`0.74°`** |
+
+On the `2,500`-image unseen High-LOD multi-factor holdout (`2,000` unseen identities across random 3D poses, 4 lighting presets, varied backdrops, and active expressions; `7,000`-image standard holdout also logged in `models/inverse/summary.json`), the default Set 3 checkpoint recovers:
+
+1. **10 discrete bauplan posteriors** (`96.0%` mean unseen-identity accuracy; `100.0%` horn type, `99.8%` tendril type, `99.6%` eye count, `99.4%` nose type, `99.1%` bust type, `96.7%` mouth type, `94.7%` ear type, `93.0%` integument, `92.2%` eye type, `85.1%` bioluminescent pattern).
+2. **120 continuous parameters and per-dimension uncertainties** (`median R² = 0.610`, `mean R² = 0.549`, `MAE = 0.252`, with `62` dimensions above `R² = 0.60` and `30` above `R² = 0.80` under exact forward-model Jacobian observability gating; `r = 0.899` cross-condition identity correlation across pose/lighting/expression changes).
+3. **10 continuous expression intensities** (`mean R² = 0.668`, `overall MAE = 0.044`, `active MAE = 0.178`) plus auxiliary 3D head pose (`0.74°` yaw MAE) and illumination preset (`100.0%`).
 
 ![Held-Out Multi-Factor Alien Inversion](models/inversion_demo_sheet.png)
+
+### Causal Latent Manipulation: Frontalization, Novel Views & Expression Transfer
+
+Because `invert_full` separates invariant 3D morphology `(c_hat, v_hat)` from transient viewing and physiological state `(e_hat, p_hat, l_hat)`, a single raw 2D image (captured at an oblique angle, side-lit, and mid-expression) supports both **(a) matched-state reconstruction** (`Render(v_hat, c_hat, p_hat, e_hat, l_hat)`) and **(b) causal `do(...)` interventions** holding `(v_hat, c_hat)` fixed while setting canonical frontal pose (`yaw = 0°, expr = 0`), opposite-hemisphere 3D rotations (`±28°`), or novel expressions (`flare`, `gular`, `cant`, `clench`, `trill`):
+
+![Causal 3D Turntable and Expression Synthesis from a Single 2D Input](docs/causal_turntable.gif)
+
+On `12` strictly unseen Cycles path-traced multi-species subjects rendered only once at steep oblique angles (`|yaw| in [24°, 28°]`) with strong active expressions (`intensity = 0.88`) and varied lighting (`models/inverse/causal_counterfactual_metrics.json`), causal forward interventions from the single input image closely track ground-truth 3D counterfactuals (vs. non-causal 2D input copying):
+
+| Target Condition from Single Oblique+Expressive 2D Input | PSNR (dB) | Foreground RGB $r$ | Full-Frame RGB $r$ | 3D Silhouette IoU |
+| :--- | :---: | :---: | :---: | :---: |
+| *Naive 2D Input Copy vs. Face-On Neutral Ground Truth* | `17.96` | `0.317` | `0.540` | `0.851` |
+| *Naive 2D Input Copy vs. Opposite `±28°` Ground Truth (`~54°` turn)* | `17.70` | `0.252` | `0.483` | `0.832` |
+| **(a) Matched Reconstruction** (`p_hat, e_hat, l_hat`) | **`22.69`** | **`0.733`** | **`0.821`** | **`0.921`** |
+| **(b1) Causal Face-On Neutral** (`do(yaw=0°, expr=0, studio)`) | **`23.62`** | **`0.804`** | **`0.860`** | **`0.921`** |
+| **(b2) Causal Opposite 3/4 Pose** (`do(yaw=±28°, expr=0)`, `~54°` turn) | **`23.41`** | **`0.774`** | **`0.839`** | **`0.912`** |
+| **(b3) Causal Novel Emotion** (`do(yaw=0°, expr=e_novel:0.88)`) | **`23.49`** | **`0.796`** | **`0.853`** | **`0.910`** |
+| **(b4) Joint Novel Pose + Emotion** (`do(yaw=±22°, expr=e_novel2:0.88)`) | **`23.33`** | **`0.767`** | **`0.828`** | **`0.915`** |
+
+![Causal Counterfactual Ground-Truth Verification and Human OOD Manipulation](docs/causal_counterfactual_demo.jpg)
+
+```bash
+# Given raw pixels: (a) matched reconstruction + (b) face-on neutral, novel rotations, novel emotions, and 3D turntable GIF
+python scripts/causal_reconstruct.py --model models/inverse/encoder.pt \
+  --images face.png --novel-poses -28,2 +28,2 --novel-expressions flare gular cant clench \
+  --turntable-gif --out out_causal/
+
+# Same pipeline on a real human portrait (plus optional alienified counterfactual row)
+python scripts/causal_reconstruct.py --model models/inverse/encoder.pt \
+  --images portrait.jpg --human-portrait --alienify-species spire --turntable-gif --out out_causal/
+
+# Direct causal flags on `scripts/invert.py`
+python scripts/invert.py --model models/inverse/encoder.pt --images stim_01.png --rerender \
+  --frontalize --novel-poses=-28,2 +28,2 --novel-expressions flare gular --sheet out_inv/sheet.jpg
+
+# Reproduce the unseen ground-truth counterfactual benchmark + plate + turntable GIF
+python scripts/causal_reconstruct.py --model models/inverse/encoder.pt \
+  --verify-unseen 12 --showcase-subjects 3 \
+  --showcase-out docs/causal_counterfactual_demo.jpg \
+  --turntable-out docs/causal_turntable.gif \
+  --metrics-out models/inverse/causal_counterfactual_metrics.json
+```
 
 ### Inverting Images & Alienifying Human Portraits
 

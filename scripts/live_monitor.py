@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import mimetypes
 import multiprocessing as mp
 import os
@@ -101,14 +102,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .ep-btn.active { background: #1d3557; border-color: var(--cyan); color: #fff; font-weight: 600; }
   .specimens { display: flex; flex-direction: column; gap: 12px; }
   .spec-row {
-    display: grid; grid-template-columns: 185px 185px 185px 1fr; gap: 13px;
+    display: grid; grid-template-columns: 546px minmax(0, 1fr); gap: 14px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
     align-items: start;
   }
-  .spec-row.no-base { grid-template-columns: 200px 200px 1fr; }
-  .spec-row.human-with-base { grid-template-columns: 170px 170px 170px 170px 1fr; }
+  .spec-row.two-col-wrap { grid-template-columns: 372px minmax(0, 1fr); }
+  .visual-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px;
+  }
+  .visual-grid.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   @media (max-width: 1150px) {
-    .spec-row, .spec-row.no-base, .spec-row.human-with-base { grid-template-columns: 1fr 1fr; }
+    .spec-row, .spec-row.two-col-wrap { grid-template-columns: 1fr; }
   }
   .img-col { display: flex; flex-direction: column; gap: 5px; }
   .img-col img {
@@ -148,14 +152,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <body>
   <header>
     <div class="title-block">
-      <h1 id="main-title">EXO-GEN Continual Inverse Trainer &mdash; HybridEncoderV2 (40.5k &rarr; 1M Growing Pool)</h1>
+      <h1 id="main-title">EXO-GEN Set 3 Dual-Scale Foveal Trainer &amp; Causal Latent Monitor (320&times;320)</h1>
       <p id="subtitle">Connecting to M4 Max continual replay pipeline...</p>
     </div>
     <div class="kpi-strip">
       <div class="kpi"><div class="lbl">Phase</div><div class="val" id="k-status">Init</div></div>
       <div class="kpi"><div class="lbl">Round / Batch</div><div class="val" id="k-epoch">--</div></div>
       <div class="kpi"><div class="lbl">Batch Loss</div><div class="val" id="k-loss">--</div></div>
-      <div class="kpi"><div class="lbl">7k-Holdout Med R&sup2;</div><div class="val" id="k-r2">--</div></div>
+      <div class="kpi"><div class="lbl">Holdout Med R&sup2;</div><div class="val" id="k-r2">--</div></div>
       <div class="kpi"><div class="lbl">Bauplan / Expr</div><div class="val" id="k-cat">--</div></div>
       <div class="kpi"><div class="lbl">Speed &amp; ETA</div><div class="val" id="k-eta">--</div></div>
     </div>
@@ -178,13 +182,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
     <div class="card">
       <div class="card-hdr">
-        <h2>Zero-Leakage Unseen Holdout (Dashed Rose = Initial 40.5k v2 Baseline)</h2>
+        <h2>Zero-Leakage Unseen High-LOD Holdout (Dashed Rose = Frozen Baseline)</h2>
         <div class="legend">
-          <span><i class="dot" style="background:var(--emerald)"></i>Continual Med R&sup2;</span>
-          <span><i class="dot" style="background:var(--cyan)"></i>Continual Mean R&sup2;</span>
+          <span><i class="dot" style="background:var(--emerald)"></i>Med R&sup2;</span>
+          <span><i class="dot" style="background:var(--cyan)"></i>Mean R&sup2;</span>
           <span><i class="dot" style="background:var(--amber)"></i>Bauplan Acc</span>
           <span><i class="dot" style="background:var(--violet)"></i>Expr R&sup2;</span>
-          <span><i class="dot" style="background:var(--rose)"></i>Initial 40k v2</span>
+          <span><i class="dot" style="background:var(--rose)"></i>Set 2 (495k)</span>
         </div>
       </div>
       <canvas id="val-chart" class="chart"></canvas>
@@ -328,8 +332,10 @@ function renderSnapshot(snap) {
   snap.items.forEach((item, idx) => {
     const isHuman = item.kind === "human";
     const hasBase = !!item.v2_url;
+    const hasCausal = !!item.faceon_url;
+    const useTwoCol = !hasBase && !hasCausal;
     const row = document.createElement("div");
-    row.className = "spec-row" + (isHuman && hasBase ? " human-with-base" : (!hasBase ? " no-base" : ""));
+    row.className = "spec-row" + (useTwoCol ? " two-col-wrap" : "");
 
     const qv = (u) => u ? (u.includes("?") ? `${u}&t=${snap.ts}` : `${u}?v=${snap.ts}`) : "";
     const inCol = `
@@ -341,25 +347,46 @@ function renderSnapshot(snap) {
 
     const baseCol = hasBase ? `
       <div class="img-col">
-        <div class="img-tag"><span>Initial 40.5k v2</span><span style="color:var(--rose)">Baseline</span></div>
+        <div class="img-tag"><span>Set 2 (495k)</span><span style="color:var(--rose)">Baseline</span></div>
         <img src="${qv(item.v2_url)}" alt="v2 baseline" />
         <div class="img-sub">${item.v2_sub}</div>
       </div>` : "";
 
-    const stageTag = snap.stage === "stage2_refined" ? "Refined" : "Continual v2+";
+    const stageTag = snap.stage === "set3_highlod" ? "Set 3" : "v2+";
     const fwdCol = `
       <div class="img-col">
-        <div class="img-tag"><span>Model Sees (Rd ${snap.epoch})</span><span style="color:var(--emerald)">${stageTag}</span></div>
+        <div class="img-tag"><span>(a) Matched (Rd ${snap.epoch})</span><span style="color:var(--emerald)">${stageTag}</span></div>
         <img src="${qv(item.rerender_url)}" alt="rerender" />
         <div class="img-sub">${item.rerender_sub}</div>
       </div>`;
 
-    const alienCol = isHuman && item.alien_url ? `
+    const faceOnCol = hasCausal ? `
+      <div class="img-col">
+        <div class="img-tag"><span>(b1) Face-On Neutral</span><span style="color:var(--amber)">Causal 0&deg;</span></div>
+        <img src="${qv(item.faceon_url)}" alt="face-on neutral" />
+        <div class="img-sub">${item.faceon_sub || "do(yaw=0°, expr=0)"}</div>
+      </div>` : "";
+
+    const rotCol = item.rot_url ? `
+      <div class="img-col">
+        <div class="img-tag"><span>${item.rot_title || "(b2) Opposite Pose"}</span><span style="color:var(--amber)">3D Turn</span></div>
+        <img src="${qv(item.rot_url)}" alt="rotated counterfactual" />
+        <div class="img-sub">${item.rot_sub || ""}</div>
+      </div>` : "";
+
+    const cfExprOrAlienCol = item.cf_expr_url ? `
+      <div class="img-col">
+        <div class="img-tag"><span>${item.cf_expr_title || "(b3) Novel Emotion"}</span><span style="color:var(--violet)">Causal Expr</span></div>
+        <img src="${qv(item.cf_expr_url)}" alt="counterfactual expression" />
+        <div class="img-sub">${item.cf_expr_sub || ""}</div>
+      </div>` : (isHuman && item.alien_url ? `
       <div class="img-col">
         <div class="img-tag"><span>Alienified (spire)</span><span style="color:var(--violet)">Xenotype</span></div>
         <img src="${qv(item.alien_url)}" alt="alienified" />
         <div class="img-sub">${item.alien_sub}</div>
-      </div>` : "";
+      </div>` : "");
+
+    const visGrid = `<div class="visual-grid${useTwoCol ? " two-col" : ""}">${inCol}${baseCol}${fwdCol}${faceOnCol}${rotCol}${cfExprOrAlienCol}</div>`;
 
     const pillsHtml = item.cat_compare.map(c => {
       if (isHuman) return `<span class="pill neutral">${c.trait}: ${c.pred} (${Math.round(c.prob * 100)}%)</span>`;
@@ -401,7 +428,7 @@ function renderSnapshot(snap) {
         <div class="expr-grid">${exprHtml}</div>
       </div>`;
 
-    row.innerHTML = inCol + baseCol + fwdCol + alienCol + inspCol;
+    row.innerHTML = visGrid + inspCol;
     container.appendChild(row);
 
     requestAnimationFrame(() => {
@@ -686,6 +713,35 @@ def _build_snapshot(
         pred_top_e = res["top_expressions"][:2]
         v2_info = state.v2_cache.get(idx)
 
+        # (b1, b2, b3) Causal Counterfactuals holding decoded (v_pr, cats_pr) strictly fixed
+        e_zero = np.zeros(N_EXPRESSIONS, dtype=np.float32)
+        fo_name = f"ep{epoch:02d}_ref_{idx}_faceon.jpg"
+        renderer.render(
+            v_pr, os.path.join(state.media_dir, fo_name),
+            yaw_deg=0.0, pitch_deg=1.0, roll_deg=0.0,
+            cats=cats_pr, expr=e_zero, lighting="studio", background=bg_ref,
+        )
+
+        opp_yaw = -math.copysign(28.0, float(pose_gt[0])) if abs(float(pose_gt[0])) >= 6.0 else (28.0 if idx % 2 == 0 else -28.0)
+        rot_name = f"ep{epoch:02d}_ref_{idx}_rot.jpg"
+        renderer.render(
+            v_pr, os.path.join(state.media_dir, rot_name),
+            yaw_deg=opp_yaw, pitch_deg=2.0, roll_deg=0.0,
+            cats=cats_pr, expr=e_zero, lighting="studio", background=bg_ref,
+        )
+
+        cf_candidates = ["flare", "gular", "cant", "trill"]
+        cf_ename = cf_candidates[idx % len(cf_candidates)]
+        if e_gt[EXPRESSION_NAMES.index(cf_ename)] > 0.25:
+            cf_ename = "clench"
+        cfe_name = f"ep{epoch:02d}_ref_{idx}_cfexpr.jpg"
+        renderer.render(
+            v_pr, os.path.join(state.media_dir, cfe_name),
+            yaw_deg=0.0, pitch_deg=1.0, roll_deg=0.0,
+            cats=cats_pr, expr=normalize_expr(cf_ename, intensity=0.88),
+            lighting="studio", background=bg_ref,
+        )
+
         items.append(
             dict(
                 kind="val_alien",
@@ -698,6 +754,14 @@ def _build_snapshot(
                 v2_cat=v2_info["cat"] if v2_info else None,
                 rerender_url=f"/media/{rr_name}",
                 rerender_sub=f"pred: {', '.join(pred_top_e) or 'neutral'} | yaw {pose_pr['yaw']:+.0f}° | {res['lighting']}",
+                faceon_url=f"/media/{fo_name}",
+                faceon_sub="do(yaw 0°, expr=neutral, studio)",
+                rot_url=f"/media/{rot_name}",
+                rot_title=f"(b2) Rotated {opp_yaw:+.0f}°",
+                rot_sub=f"do(yaw {opp_yaw:+.0f}°, pitch +2°, neutral)",
+                cf_expr_url=f"/media/{cfe_name}",
+                cf_expr_title=f"(b3) {cf_ename.title()}",
+                cf_expr_sub=f"do(yaw 0°, expr={cf_ename}:0.88)",
                 r_val=round(r_val, 4),
                 mae_val=round(mae_val, 4),
                 cat_hits=cat_hits,
@@ -728,10 +792,17 @@ def _build_snapshot(
         rr_h_dst = os.path.join(state.media_dir, rr_h_name)
         renderer.render(vh, rr_h_dst, yaw_deg=ph["yaw"], pitch_deg=ph["pitch"], roll_deg=ph["roll"], cats=ch, expr=eh, lighting="portrait")
 
-        va, ca, ea = alienify_genome(res_h, species="spire", seed_suffix="live_human_probe")
+        e_zero_h = np.zeros(N_EXPRESSIONS, dtype=np.float32)
+        fo_h_name = f"ep{epoch:02d}_human_faceon.jpg"
+        renderer.render(vh, os.path.join(state.media_dir, fo_h_name), yaw_deg=0.0, pitch_deg=1.0, roll_deg=0.0, cats=ch, expr=e_zero_h, lighting="studio")
+
+        rot_h_name = f"ep{epoch:02d}_human_rot28.jpg"
+        renderer.render(vh, os.path.join(state.media_dir, rot_h_name), yaw_deg=28.0, pitch_deg=2.0, roll_deg=0.0, cats=ch, expr=e_zero_h, lighting="studio")
+
+        va, ca, _ = alienify_genome(res_h, species="spire", seed_suffix="live_human_probe")
         al_h_name = f"ep{epoch:02d}_human_spire.jpg"
         al_h_dst = os.path.join(state.media_dir, al_h_name)
-        renderer.render(va, al_h_dst, yaw_deg=ph["yaw"], pitch_deg=ph["pitch"], roll_deg=ph["roll"], cats=ca, expr=ea, lighting="portrait")
+        renderer.render(va, al_h_dst, yaw_deg=-18.0, pitch_deg=2.0, roll_deg=0.0, cats=ca, expr=normalize_expr("gular", intensity=0.85), lighting="portrait")
 
         cat_compare_h = [
             dict(trait=cid.replace("_type", "").replace("_pattern", ""), pred=ch[cid], true="", match=True, prob=res_h["cat_probs"][cid][ch[cid]])
@@ -748,7 +819,15 @@ def _build_snapshot(
                 v2_url=v2_h["url"] if v2_h else None,
                 v2_sub=v2_h["sub"] if v2_h else "",
                 rerender_url=f"/media/{rr_h_name}",
-                rerender_sub=f"v2+: {ch['eye_count']}/{ch['eye_type']}, {ch['nose_type']}, {ch['mouth_type']}",
+                rerender_sub=f"Set 3: {ch['eye_count']}/{ch['eye_type']}, {ch['nose_type']}, {ch['mouth_type']}",
+                faceon_url=f"/media/{fo_h_name}",
+                faceon_sub="do(yaw 0°, expr=neutral, studio)",
+                rot_url=f"/media/{rot_h_name}",
+                rot_title="(b2) Rotated +28°",
+                rot_sub="do(yaw +28°, pitch +2°, neutral)",
+                cf_expr_url=f"/media/{al_h_name}",
+                cf_expr_title="(b3) Spire Twin + Gular",
+                cf_expr_sub=f"do(spire, yaw -18°, gular:0.85)",
                 alien_url=f"/media/{al_h_name}",
                 alien_sub=f"spire twin ({ca['eye_count']} eyes, {ca['biolum_pattern']})",
                 mean_unc=round(float(np.mean(res_h["uncertainty"])), 4),
@@ -769,12 +848,12 @@ def _build_snapshot(
 
 
 def _watcher_loop(model_dir: str, baseline_model: str | None, human_image: str | None):
-    global np, torch, Image, EXPRESSION_NAMES, N_EXPRESSIONS, CAT_NAMES, CAT_SIZES, DIM_NAMES, indices_to_cats, AlienRenderer, LIGHT_PRESET_NAMES, RenderSettings, _center_square_crop, alienify_genome, invert_full, load, HybridEncoderV2
+    global np, torch, Image, EXPRESSION_NAMES, N_EXPRESSIONS, normalize_expr, CAT_NAMES, CAT_SIZES, DIM_NAMES, indices_to_cats, AlienRenderer, LIGHT_PRESET_NAMES, RenderSettings, _center_square_crop, alienify_genome, invert_full, load, HybridEncoderV2
     import numpy as np
     import torch
     from PIL import Image
 
-    from exogen.expressions import EXPRESSION_NAMES, N_EXPRESSIONS
+    from exogen.expressions import EXPRESSION_NAMES, N_EXPRESSIONS, normalize_expr
     from exogen.latent import CAT_NAMES, CAT_SIZES, DIM_NAMES, indices_to_cats
     from exogen.render import AlienRenderer, LIGHT_PRESET_NAMES, RenderSettings
     from invert import _center_square_crop, alienify_genome, invert_full, load
@@ -797,8 +876,13 @@ def _watcher_loop(model_dir: str, baseline_model: str | None, human_image: str |
 
     refs_path = os.path.join(state.model_dir, "live_val_refs.json")
     ckpt_path = os.path.join(state.model_dir, "encoder_latest.pt")
-    did_init_baseline = "0" in state.snapshots
+    did_init_baseline = "0" in state.snapshots and bool(state.snapshots["0"].get("items", [{}])[0].get("faceon_url"))
     last_ckpt_epoch = max(state.epochs) if state.epochs else -1
+    if last_ckpt_epoch > 0:
+        latest_snap = state.snapshots.get(str(last_ckpt_epoch), {})
+        if not (latest_snap.get("items") and latest_snap["items"][0].get("faceon_url")):
+            # Backfill causal counterfactual cards on the latest round immediately after upgrade
+            last_ckpt_epoch -= 1
 
     while not state._stop:
         if not os.path.exists(refs_path):

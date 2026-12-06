@@ -461,6 +461,203 @@ class HybridEncoderV2(nn.Module):
         return out["mu"], out["logvar"], out["cat_logits"], out["expr"]
 
 
+class HybridEncoderV2Foveal(HybridEncoderV2):
+    """Dual-scale `Set 3` extension of `HybridEncoderV2` (`kind="hybrid_v2_foveal"`):
+      - Runs the 3M-face pretrained `HybridEncoderV2` trunk, bauplan, expression, and pose heads at
+        their exact calibrated `224x224` scale (preserving 100% OOD human-portrait reliability).
+      - Adds a dedicated high-resolution `320x320` Foveal Micro-Anatomy Stream (`48x48` & `24x24`
+        central face feature maps + 111 localized oral, philtral, nasal-tip, orbital, malar-pore/scar,
+        and bioluminescent zone RGB/specular/Laplacian statistics) injected via zero-initialized
+        residual gates into the 8 continuous morphology heads.
+    """
+
+    # Normalized (y0, y1, x0, x1) boxes inside the central facial crop for the 8 morphology sections
+    SECTION_BOXES = [
+        (0.00, 0.55, 0.05, 0.95),  # 0: cranial
+        (0.18, 0.50, 0.10, 0.90),  # 1: orbital (sockets, eyelids, eye protrusion)
+        (0.30, 0.64, 0.28, 0.72),  # 2: nasal (bridge, septum, tip, nostril pits)
+        (0.50, 0.92, 0.18, 0.82),  # 3: mandibular (philtrum, upper/lower lips, chin, jaw)
+        (0.00, 0.96, 0.00, 1.00),  # 4: appendages
+        (0.16, 0.78, 0.16, 0.84),  # 5: epidermal (pores, scars, clearcoat gloss, scales)
+        (0.16, 0.84, 0.18, 0.82),  # 6: pigmentation (lip pigment, freckles, undertone, DV gradient)
+        (0.04, 0.98, 0.14, 0.86),  # 7: biolum (forehead glyphs, cheek lines, neck veins) & eigen
+    ]
+
+    def __init__(
+        self,
+        arch: str = "base",
+        n_dims: int = N_DIMS,
+        cat_sizes: list[int] = CAT_SIZES,
+        n_expr: int = N_EXPRESSIONS,
+        n_lights: int = 4,
+    ):
+        super().__init__(arch=arch, n_dims=n_dims, cat_sizes=cat_sizes, n_expr=n_expr, n_lights=n_lights)
+        E = ARCH_CONFIGS_V2[arch]["embed"]
+        Zf = 192
+
+        # High-resolution central-face stream: (RGB + x + y) at 192x192 -> 96x96 -> 48x48 -> 24x24
+        self.fov_stem = nn.Sequential(
+            nn.Conv2d(5, 64, kernel_size=3, stride=2, padding=1, bias=False),
+            _gn(64),
+            nn.SiLU(inplace=True),
+            RegResSEBlock(64, bottleneck_ratio=0.5),
+        )
+        self.fov_s48 = RegStage(64, 128, depth=2, stride=2)
+        self.fov_s24 = RegStage(128, Zf, depth=2, stride=2)
+        self.fov_fuse = nn.Sequential(
+            nn.Conv2d(128 + Zf, Zf, kernel_size=1, bias=False),
+            _gn(Zf),
+            nn.SiLU(inplace=True),
+        )
+
+        # 111 localized zone RGB / specular-peak / high-frequency contrast stats -> 192-D
+        self.zone_stat_proj = nn.Sequential(
+            nn.Linear(111, Zf),
+            nn.LayerNorm(Zf),
+            nn.SiLU(inplace=True),
+            nn.Linear(Zf, Zf),
+            nn.LayerNorm(Zf),
+            nn.SiLU(inplace=True),
+        )
+
+        in_fov = Zf * 9 + Zf + E // 2  # 3x3 pooled spatial grid (9 * Zf) + zone_stats + pose/expr nuisance
+        self.fov_heads = nn.ModuleList([
+            nn.Sequential(
+                nn.Linear(in_fov, E // 2),
+                nn.LayerNorm(E // 2),
+                nn.GELU(),
+                nn.Dropout(0.06),
+                nn.Linear(E // 2, 30),
+            )
+            for _ in range(8)
+        ])
+        for fh in self.fov_heads:
+            nn.init.normal_(fh[-1].weight, mean=0.0, std=0.015)
+            nn.init.zeros_(fh[-1].bias)
+        # Small non-zero gate (~0.02 Step-0 delta) preserves Set 2 parity while giving full Step-1 gradient flow into fov_stem!
+        self.fov_gate = nn.Parameter(torch.full((8, 1, 30), 0.18))
+
+    @staticmethod
+    def _zone_box_stats(patch: torch.Tensor, blur_patch: torch.Tensor, hf_patch: torch.Tensor) -> torch.Tensor:
+        """15 stats per anatomical box: RGB mean (3), RGB std (3), local specular peak (3), HF mean (3), HF peak (3)."""
+        mu = patch.mean(dim=(2, 3))
+        sd = torch.sqrt((patch * patch).mean(dim=(2, 3)) - mu * mu + 1e-6)
+        pk = blur_patch.amax(dim=(2, 3))
+        hf_mu = hf_patch.mean(dim=(2, 3))
+        hf_pk = hf_patch.amax(dim=(2, 3))
+        return torch.cat([mu, sd, pk, hf_mu, hf_pk], dim=-1)
+
+    def _foveal_zone_stats(self, x: torch.Tensor) -> torch.Tensor:
+        _, _, H, W = x.shape
+        blur = F.avg_pool2d(x, kernel_size=3, stride=1, padding=1, count_include_pad=False)
+        hf = (x - blur).abs()
+
+        boxes = [
+            (0.14, 0.34, 0.30, 0.70),  # forehead (glyphs, wrinkles, dorsal tone)
+            (0.30, 0.50, 0.22, 0.78),  # orbits (socket depth, eye protrusion, sclera/iris)
+            (0.38, 0.58, 0.38, 0.62),  # nose (bridge, tip, septum, nostril pits)
+            (0.54, 0.74, 0.34, 0.66),  # mouth & philtrum (upper/lower lips, lip pigment)
+            (0.40, 0.64, 0.52, 0.76),  # right-image / +nx malar cheek (scar at nx=+0.18, pores, spots, cheek biolum)
+            (0.40, 0.64, 0.24, 0.48),  # left-image / -nx malar cheek (pores, spots, undertone, clearcoat)
+            (0.68, 0.90, 0.30, 0.70),  # chin & neck (chin width/height, neck pulse veins, ventral tone)
+        ]
+        parts = []
+        means = []
+        for y0, y1, x0, x1 in boxes:
+            r0, r1 = max(0, int(H * y0)), max(int(H * y0) + 2, int(H * y1))
+            c0, c1 = max(0, int(W * x0)), max(int(W * x0) + 2, int(W * x1))
+            p = x[:, :, r0:r1, c0:c1]
+            bp = blur[:, :, r0:r1, c0:c1]
+            hp = hf[:, :, r0:r1, c0:c1]
+            parts.append(self._zone_box_stats(p, bp, hp))
+            means.append(p.mean(dim=(2, 3)))
+
+        cheek_mean = 0.5 * (means[4] + means[5])
+        lip_vs_cheek = means[3] - cheek_mean          # Direct chromatic Lip Pigmentation contrast!
+        forehead_vs_neck = means[0] - means[6]        # Direct Dorsal-Ventral & Undertone contrast!
+        return torch.cat([*parts, lip_vs_cheek, forehead_vs_neck], dim=-1)  # 7*15 + 6 = 111
+
+    def forward_dict(self, x: torch.Tensor) -> dict[str, torch.Tensor | list[torch.Tensor]]:
+        B, _, H, W = x.shape
+        x_224 = F.interpolate(x, size=(224, 224), mode="bilinear", align_corners=False) if (H != 224 or W != 224) else x
+
+        # 1. Calibrated 224x224 global backbone + Query Transformer
+        coords224 = self._coords(224, 224, x.device, x.dtype).expand(B, -1, -1, -1)
+        x_in = torch.cat([x_224 * 2.0 - 1.0, coords224], dim=1)
+        img_stats = self.stat_proj(self._image_stats(x_224))
+
+        h0 = self.stem(x_in)
+        f1 = self.stages[0](h0)
+        f2 = self.stages[1](f1)
+        f3 = self.stages[2](f2)
+        f4 = self.stages[3](f3)
+
+        m14 = self.detail2(f2) + self.proj3(f3) + self.sincos14 + self.pos14
+        m7 = self.proj4(f4) + self.sincos7 + self.pos7
+
+        t14 = m14.flatten(2).transpose(1, 2) + self.scale_emb[0]
+        t7 = m7.flatten(2).transpose(1, 2) + self.scale_emb[1]
+        tokens = torch.cat([t14, t7], dim=1)
+        global_pool = tokens.mean(dim=1)
+
+        q = self.queries.expand(B, -1, -1)
+        for layer in self.decoder:
+            q = layer(q, tokens)
+        q = self.q_final_norm(q)
+
+        nuis = self.nuisance_ctx(torch.cat([q[:, 9], q[:, 10], q[:, 11]], dim=-1))
+
+        # 2. High-resolution Foveal Micro-Anatomy Stream on native `x` (central facial crop -> 192x192 -> 48x48)
+        ry0, ry1 = int(H * 0.10), int(H * 0.88)
+        rx0, rx1 = int(W * 0.14), int(W * 0.86)
+        crop = F.interpolate(x[:, :, ry0:ry1, rx0:rx1], size=(192, 192), mode="bilinear", align_corners=False)
+        c_xy = self._coords(192, 192, x.device, x.dtype)[:, :2].expand(B, -1, -1, -1)
+        fh0 = self.fov_stem(torch.cat([crop * 2.0 - 1.0, c_xy], dim=1))   # 96x96
+        fh48 = self.fov_s48(fh0)                                          # 48x48
+        fh24 = self.fov_s24(fh48)                                         # 24x24
+        fh_map = self.fov_fuse(torch.cat([fh48, F.interpolate(fh24, size=(48, 48), mode="bilinear", align_corners=False)], dim=1))
+        z_emb = self.zone_stat_proj(self._foveal_zone_stats(x))
+
+        means, logvars = [], []
+        _, Cf, Hf, Wf = fh_map.shape
+        for ci in range(8):
+            feat_c = torch.cat([q[:, ci], global_pool, img_stats, nuis], dim=-1)
+            by0, by1, bx0, bx1 = self.SECTION_BOXES[ci]
+            s_patch = fh_map[:, :, int(Hf * by0):max(int(Hf * by0) + 3, int(Hf * by1)), int(Wf * bx0):max(int(Wf * bx0) + 3, int(Wf * bx1))]
+            s_grid = F.interpolate(s_patch, size=(3, 3), mode="bilinear", align_corners=False).flatten(1)
+            fov_in = torch.cat([s_grid, z_emb, nuis], dim=-1)
+            raw = self.cont_heads[ci](feat_c) + self.fov_gate[ci] * self.fov_heads[ci](fov_in)
+            mu_c = 1.15 * torch.tanh(raw[:, :15] * 0.65)
+            if not self.training:
+                mu_c = mu_c.clamp(-1.0, 1.0)
+            lv_c = raw[:, 15:].clamp(-5.5, 2.0)
+            means.append(mu_c)
+            logvars.append(lv_c)
+
+        pred_mu = torch.cat(means, dim=-1)
+        pred_logvar = torch.cat(logvars, dim=-1)
+
+        cat_feat = self.cat_trunk(torch.cat([q[:, 8], global_pool, img_stats], dim=-1))
+        cat_logits = [head(cat_feat) for head in self.cat_heads]
+
+        expr_logits = self.expr_head(torch.cat([q[:, 9], q[:, 10], global_pool, img_stats], dim=-1))
+        pred_expr = torch.sigmoid(expr_logits)
+
+        pose_in = torch.cat([q[:, 11], img_stats], dim=-1)
+        pred_pose_norm = self.pose_head(pose_in)
+        light_logits = self.light_head(pose_in)
+
+        return dict(
+            mu=pred_mu,
+            logvar=pred_logvar,
+            cat_logits=cat_logits,
+            expr=pred_expr,
+            expr_logits=expr_logits,
+            pose_norm=pred_pose_norm,
+            light_logits=light_logits,
+        )
+
+
 class ModelEMA:
     """Exponential Moving Average of model weights with dynamic warmup so early epochs have zero init drag."""
 

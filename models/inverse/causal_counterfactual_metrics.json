@@ -1,0 +1,833 @@
+{
+  "model_path": "/Users/wil/Documents/GitHub/exogen/models/inverse/encoder.pt",
+  "model_kind": "hybrid_v2_foveal",
+  "n_unseen": 12,
+  "render_engine": "CYCLES",
+  "render_size": 300,
+  "aggregate": {
+    "latent_r_mean": 0.6994,
+    "latent_r2_mean": 0.4938,
+    "cat_acc_mean": 0.925,
+    "yaw_mae_deg": 1.32,
+    "expr_mae_mean": 0.0602,
+    "naive_copy_b1": {
+      "psnr_db": 17.9625,
+      "mae": 0.0565,
+      "rgb_r": 0.54,
+      "fg_rgb_r": 0.3169,
+      "silhouette_iou": 0.8509
+    },
+    "naive_copy_b2": {
+      "psnr_db": 17.696,
+      "mae": 0.0592,
+      "rgb_r": 0.4834,
+      "fg_rgb_r": 0.2519,
+      "silhouette_iou": 0.8321
+    },
+    "a_matched": {
+      "psnr_db": 22.685,
+      "mae": 0.0276,
+      "rgb_r": 0.8214,
+      "fg_rgb_r": 0.7329,
+      "silhouette_iou": 0.9214
+    },
+    "b1_face_on_neutral": {
+      "psnr_db": 23.6156,
+      "mae": 0.0246,
+      "rgb_r": 0.8601,
+      "fg_rgb_r": 0.8039,
+      "silhouette_iou": 0.9213
+    },
+    "b2_opposite_pose": {
+      "psnr_db": 23.4123,
+      "mae": 0.025,
+      "rgb_r": 0.8394,
+      "fg_rgb_r": 0.7744,
+      "silhouette_iou": 0.9121
+    },
+    "b3_novel_expr1": {
+      "psnr_db": 23.4942,
+      "mae": 0.0251,
+      "rgb_r": 0.8525,
+      "fg_rgb_r": 0.7962,
+      "silhouette_iou": 0.91
+    },
+    "b4_novel_pose_expr2": {
+      "psnr_db": 23.3329,
+      "mae": 0.025,
+      "rgb_r": 0.8276,
+      "fg_rgb_r": 0.7668,
+      "silhouette_iou": 0.9145
+    }
+  },
+  "subjects": [
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0000",
+      "species": "spire",
+      "input_state": {
+        "yaw": -26.0,
+        "pitch": 3.5,
+        "roll": -3.5,
+        "expr": "cant",
+        "lighting": "cinematic"
+      },
+      "decoded_pose": {
+        "yaw": -26.69,
+        "pitch": 4.76,
+        "roll": -0.8
+      },
+      "latent_r": 0.6304,
+      "cat_hits": 10,
+      "yaw_err_deg": 0.69,
+      "expr_mae": 0.0256,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 19.386,
+          "mae": 0.0397,
+          "rgb_r": 0.7594,
+          "fg_rgb_r": 0.6635,
+          "silhouette_iou": 0.9137
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 22.804,
+          "mae": 0.0314,
+          "rgb_r": 0.9004,
+          "fg_rgb_r": 0.8427,
+          "silhouette_iou": 0.9567
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 22.597,
+          "mae": 0.0309,
+          "rgb_r": 0.8927,
+          "fg_rgb_r": 0.841,
+          "silhouette_iou": 0.9396
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 22.88,
+          "mae": 0.0311,
+          "rgb_r": 0.9022,
+          "fg_rgb_r": 0.8459,
+          "silhouette_iou": 0.9601
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 22.06,
+          "mae": 0.0327,
+          "rgb_r": 0.8737,
+          "fg_rgb_r": 0.8184,
+          "silhouette_iou": 0.9477
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 16.707,
+        "mae": 0.0653,
+        "rgb_r": 0.5761,
+        "fg_rgb_r": 0.341,
+        "silhouette_iou": 0.8683
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0001",
+      "species": "horned",
+      "input_state": {
+        "yaw": 27.0,
+        "pitch": -3.0,
+        "roll": 2.5,
+        "expr": "clench",
+        "lighting": "portrait"
+      },
+      "decoded_pose": {
+        "yaw": 25.47,
+        "pitch": -2.63,
+        "roll": 3.31
+      },
+      "latent_r": 0.6995,
+      "cat_hits": 10,
+      "yaw_err_deg": 1.53,
+      "expr_mae": 0.0457,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 22.218,
+          "mae": 0.0266,
+          "rgb_r": 0.9313,
+          "fg_rgb_r": 0.6475,
+          "silhouette_iou": 0.9429
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 23.58,
+          "mae": 0.0235,
+          "rgb_r": 0.9389,
+          "fg_rgb_r": 0.8131,
+          "silhouette_iou": 0.9359
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 23.35,
+          "mae": 0.025,
+          "rgb_r": 0.9354,
+          "fg_rgb_r": 0.8114,
+          "silhouette_iou": 0.9288
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 23.143,
+          "mae": 0.0249,
+          "rgb_r": 0.9311,
+          "fg_rgb_r": 0.8024,
+          "silhouette_iou": 0.9328
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 23.719,
+          "mae": 0.0237,
+          "rgb_r": 0.9387,
+          "fg_rgb_r": 0.8246,
+          "silhouette_iou": 0.928
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 16.375,
+        "mae": 0.0799,
+        "rgb_r": 0.7256,
+        "fg_rgb_r": 0.1671,
+        "silhouette_iou": 0.8383
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0002",
+      "species": "saurian",
+      "input_state": {
+        "yaw": -25.0,
+        "pitch": 4.0,
+        "roll": 3.0,
+        "expr": "coil",
+        "lighting": "studio"
+      },
+      "decoded_pose": {
+        "yaw": -23.33,
+        "pitch": 2.23,
+        "roll": 2.81
+      },
+      "latent_r": 0.6919,
+      "cat_hits": 10,
+      "yaw_err_deg": 1.67,
+      "expr_mae": 0.0235,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 22.252,
+          "mae": 0.0315,
+          "rgb_r": 0.8325,
+          "fg_rgb_r": 0.8022,
+          "silhouette_iou": 0.8778
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 23.596,
+          "mae": 0.0271,
+          "rgb_r": 0.8809,
+          "fg_rgb_r": 0.8621,
+          "silhouette_iou": 0.9126
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 25.242,
+          "mae": 0.0219,
+          "rgb_r": 0.8867,
+          "fg_rgb_r": 0.881,
+          "silhouette_iou": 0.9007
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 23.395,
+          "mae": 0.0284,
+          "rgb_r": 0.8789,
+          "fg_rgb_r": 0.8607,
+          "silhouette_iou": 0.9178
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 24.579,
+          "mae": 0.0235,
+          "rgb_r": 0.868,
+          "fg_rgb_r": 0.8601,
+          "silhouette_iou": 0.9001
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 17.011,
+        "mae": 0.0629,
+        "rgb_r": 0.4687,
+        "fg_rgb_r": 0.3696,
+        "silhouette_iou": 0.7916
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0003",
+      "species": "mantid",
+      "input_state": {
+        "yaw": 26.0,
+        "pitch": -2.5,
+        "roll": -3.0,
+        "expr": "pinback",
+        "lighting": "neutral"
+      },
+      "decoded_pose": {
+        "yaw": 24.38,
+        "pitch": -2.13,
+        "roll": -2.89
+      },
+      "latent_r": 0.7734,
+      "cat_hits": 10,
+      "yaw_err_deg": 1.62,
+      "expr_mae": 0.041,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 24.929,
+          "mae": 0.0182,
+          "rgb_r": 0.8706,
+          "fg_rgb_r": 0.8363,
+          "silhouette_iou": 0.9435
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 23.876,
+          "mae": 0.0195,
+          "rgb_r": 0.8632,
+          "fg_rgb_r": 0.8426,
+          "silhouette_iou": 0.9523
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 25.266,
+          "mae": 0.0174,
+          "rgb_r": 0.8789,
+          "fg_rgb_r": 0.8596,
+          "silhouette_iou": 0.9519
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 23.956,
+          "mae": 0.0195,
+          "rgb_r": 0.864,
+          "fg_rgb_r": 0.8437,
+          "silhouette_iou": 0.9515
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 25.465,
+          "mae": 0.0166,
+          "rgb_r": 0.8778,
+          "fg_rgb_r": 0.8606,
+          "silhouette_iou": 0.9505
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 17.851,
+        "mae": 0.051,
+        "rgb_r": 0.4004,
+        "fg_rgb_r": 0.2736,
+        "silhouette_iou": 0.9074
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0004",
+      "species": "cephalo",
+      "input_state": {
+        "yaw": -27.0,
+        "pitch": 2.0,
+        "roll": 2.0,
+        "expr": "pallor",
+        "lighting": "cinematic"
+      },
+      "decoded_pose": {
+        "yaw": -26.48,
+        "pitch": 4.26,
+        "roll": 1.85
+      },
+      "latent_r": 0.5844,
+      "cat_hits": 7,
+      "yaw_err_deg": 0.52,
+      "expr_mae": 0.1644,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 21.552,
+          "mae": 0.0329,
+          "rgb_r": 0.6733,
+          "fg_rgb_r": 0.6405,
+          "silhouette_iou": 0.8973
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 21.309,
+          "mae": 0.0334,
+          "rgb_r": 0.6624,
+          "fg_rgb_r": 0.5997,
+          "silhouette_iou": 0.7849
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 21.369,
+          "mae": 0.0314,
+          "rgb_r": 0.5946,
+          "fg_rgb_r": 0.5268,
+          "silhouette_iou": 0.7761
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 20.88,
+          "mae": 0.0348,
+          "rgb_r": 0.5869,
+          "fg_rgb_r": 0.5429,
+          "silhouette_iou": 0.6741
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 21.091,
+          "mae": 0.0323,
+          "rgb_r": 0.5678,
+          "fg_rgb_r": 0.4971,
+          "silhouette_iou": 0.7529
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 18.653,
+        "mae": 0.0504,
+        "rgb_r": 0.411,
+        "fg_rgb_r": 0.267,
+        "silhouette_iou": 0.8592
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0005",
+      "species": "grey",
+      "input_state": {
+        "yaw": 25.0,
+        "pitch": 4.5,
+        "roll": -2.5,
+        "expr": "flare",
+        "lighting": "portrait"
+      },
+      "decoded_pose": {
+        "yaw": 24.25,
+        "pitch": 3.34,
+        "roll": -2.24
+      },
+      "latent_r": 0.7239,
+      "cat_hits": 10,
+      "yaw_err_deg": 0.75,
+      "expr_mae": 0.031,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 26.504,
+          "mae": 0.0166,
+          "rgb_r": 0.9253,
+          "fg_rgb_r": 0.8467,
+          "silhouette_iou": 0.9261
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 26.615,
+          "mae": 0.0156,
+          "rgb_r": 0.9059,
+          "fg_rgb_r": 0.8667,
+          "silhouette_iou": 0.9196
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 25.618,
+          "mae": 0.0163,
+          "rgb_r": 0.9013,
+          "fg_rgb_r": 0.8497,
+          "silhouette_iou": 0.9009
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 26.966,
+          "mae": 0.015,
+          "rgb_r": 0.9127,
+          "fg_rgb_r": 0.8698,
+          "silhouette_iou": 0.9229
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 25.132,
+          "mae": 0.0176,
+          "rgb_r": 0.8941,
+          "fg_rgb_r": 0.8515,
+          "silhouette_iou": 0.8977
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 19.489,
+        "mae": 0.0476,
+        "rgb_r": 0.5992,
+        "fg_rgb_r": 0.3541,
+        "silhouette_iou": 0.8204
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0006",
+      "species": "chitin",
+      "input_state": {
+        "yaw": -24.0,
+        "pitch": -3.5,
+        "roll": 3.5,
+        "expr": "bristle",
+        "lighting": "studio"
+      },
+      "decoded_pose": {
+        "yaw": -23.13,
+        "pitch": -3.15,
+        "roll": 3.15
+      },
+      "latent_r": 0.8028,
+      "cat_hits": 10,
+      "yaw_err_deg": 0.87,
+      "expr_mae": 0.0468,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 23.422,
+          "mae": 0.0227,
+          "rgb_r": 0.7943,
+          "fg_rgb_r": 0.7485,
+          "silhouette_iou": 0.9494
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 23.448,
+          "mae": 0.0227,
+          "rgb_r": 0.8507,
+          "fg_rgb_r": 0.8181,
+          "silhouette_iou": 0.9503
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 22.736,
+          "mae": 0.0251,
+          "rgb_r": 0.8307,
+          "fg_rgb_r": 0.8004,
+          "silhouette_iou": 0.9494
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 23.299,
+          "mae": 0.023,
+          "rgb_r": 0.8405,
+          "fg_rgb_r": 0.8066,
+          "silhouette_iou": 0.9538
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 21.804,
+          "mae": 0.026,
+          "rgb_r": 0.7641,
+          "fg_rgb_r": 0.7357,
+          "silhouette_iou": 0.9567
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 19.159,
+        "mae": 0.0438,
+        "rgb_r": 0.5337,
+        "fg_rgb_r": 0.4304,
+        "silhouette_iou": 0.8753
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0007",
+      "species": "abyss",
+      "input_state": {
+        "yaw": 28.0,
+        "pitch": 2.5,
+        "roll": -2.0,
+        "expr": "gular",
+        "lighting": "cinematic"
+      },
+      "decoded_pose": {
+        "yaw": 25.21,
+        "pitch": 1.57,
+        "roll": -1.76
+      },
+      "latent_r": 0.7475,
+      "cat_hits": 9,
+      "yaw_err_deg": 2.79,
+      "expr_mae": 0.0263,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 22.099,
+          "mae": 0.0299,
+          "rgb_r": 0.758,
+          "fg_rgb_r": 0.7481,
+          "silhouette_iou": 0.8461
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 23.746,
+          "mae": 0.0253,
+          "rgb_r": 0.8492,
+          "fg_rgb_r": 0.8328,
+          "silhouette_iou": 0.9083
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 24.603,
+          "mae": 0.0239,
+          "rgb_r": 0.8651,
+          "fg_rgb_r": 0.8553,
+          "silhouette_iou": 0.8616
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 23.941,
+          "mae": 0.0247,
+          "rgb_r": 0.857,
+          "fg_rgb_r": 0.8425,
+          "silhouette_iou": 0.8737
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 24.628,
+          "mae": 0.0233,
+          "rgb_r": 0.8712,
+          "fg_rgb_r": 0.8587,
+          "silhouette_iou": 0.8932
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 18.117,
+        "mae": 0.0539,
+        "rgb_r": 0.4337,
+        "fg_rgb_r": 0.3665,
+        "silhouette_iou": 0.788
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0008",
+      "species": "oracle",
+      "input_state": {
+        "yaw": -26.0,
+        "pitch": 3.0,
+        "roll": -3.0,
+        "expr": "trill",
+        "lighting": "neutral"
+      },
+      "decoded_pose": {
+        "yaw": -24.44,
+        "pitch": 2.82,
+        "roll": -4.1
+      },
+      "latent_r": 0.7239,
+      "cat_hits": 10,
+      "yaw_err_deg": 1.56,
+      "expr_mae": 0.0482,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 21.915,
+          "mae": 0.0337,
+          "rgb_r": 0.9044,
+          "fg_rgb_r": 0.7666,
+          "silhouette_iou": 0.9715
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 24.768,
+          "mae": 0.0223,
+          "rgb_r": 0.9413,
+          "fg_rgb_r": 0.896,
+          "silhouette_iou": 0.9587
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 23.225,
+          "mae": 0.0268,
+          "rgb_r": 0.9176,
+          "fg_rgb_r": 0.86,
+          "silhouette_iou": 0.9476
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 24.394,
+          "mae": 0.0236,
+          "rgb_r": 0.9333,
+          "fg_rgb_r": 0.8866,
+          "silhouette_iou": 0.9641
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 23.848,
+          "mae": 0.0244,
+          "rgb_r": 0.9287,
+          "fg_rgb_r": 0.8717,
+          "silhouette_iou": 0.9577
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 16.173,
+        "mae": 0.0768,
+        "rgb_r": 0.6283,
+        "fg_rgb_r": 0.258,
+        "silhouette_iou": 0.8566
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0009",
+      "species": "uncorrelated",
+      "input_state": {
+        "yaw": 25.5,
+        "pitch": -4.0,
+        "roll": 3.0,
+        "expr": "flush",
+        "lighting": "portrait"
+      },
+      "decoded_pose": {
+        "yaw": 25.92,
+        "pitch": -2.55,
+        "roll": 1.88
+      },
+      "latent_r": 0.5981,
+      "cat_hits": 9,
+      "yaw_err_deg": 0.42,
+      "expr_mae": 0.0691,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 23.446,
+          "mae": 0.0242,
+          "rgb_r": 0.8573,
+          "fg_rgb_r": 0.7218,
+          "silhouette_iou": 0.963
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 24.466,
+          "mae": 0.0205,
+          "rgb_r": 0.8894,
+          "fg_rgb_r": 0.8412,
+          "silhouette_iou": 0.9438
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 23.073,
+          "mae": 0.0245,
+          "rgb_r": 0.8321,
+          "fg_rgb_r": 0.7005,
+          "silhouette_iou": 0.9537
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 24.537,
+          "mae": 0.0205,
+          "rgb_r": 0.8902,
+          "fg_rgb_r": 0.8459,
+          "silhouette_iou": 0.9375
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 23.146,
+          "mae": 0.0244,
+          "rgb_r": 0.8231,
+          "fg_rgb_r": 0.689,
+          "silhouette_iou": 0.949
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 18.877,
+        "mae": 0.0468,
+        "rgb_r": 0.6095,
+        "fg_rgb_r": 0.3125,
+        "silhouette_iou": 0.8794
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0010",
+      "species": "troglodyte",
+      "input_state": {
+        "yaw": -25.0,
+        "pitch": 2.5,
+        "roll": 2.5,
+        "expr": "clench",
+        "lighting": "studio"
+      },
+      "decoded_pose": {
+        "yaw": -25.57,
+        "pitch": 2.72,
+        "roll": 2.32
+      },
+      "latent_r": 0.7736,
+      "cat_hits": 7,
+      "yaw_err_deg": 0.57,
+      "expr_mae": 0.0392,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 22.895,
+          "mae": 0.0244,
+          "rgb_r": 0.8892,
+          "fg_rgb_r": 0.7272,
+          "silhouette_iou": 0.9452
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 24.106,
+          "mae": 0.0203,
+          "rgb_r": 0.9173,
+          "fg_rgb_r": 0.7719,
+          "silhouette_iou": 0.9312
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 22.964,
+          "mae": 0.0223,
+          "rgb_r": 0.894,
+          "fg_rgb_r": 0.7641,
+          "silhouette_iou": 0.9427
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 23.425,
+          "mae": 0.0218,
+          "rgb_r": 0.9025,
+          "fg_rgb_r": 0.7315,
+          "silhouette_iou": 0.9391
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 23.622,
+          "mae": 0.0218,
+          "rgb_r": 0.9021,
+          "fg_rgb_r": 0.7855,
+          "silhouette_iou": 0.946
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 19.202,
+        "mae": 0.0467,
+        "rgb_r": 0.7455,
+        "fg_rgb_r": 0.368,
+        "silhouette_iou": 0.8742
+      }
+    },
+    {
+      "subject_id": "exogen-causal-holdout-2026-subj-0011",
+      "species": "uncorrelated",
+      "input_state": {
+        "yaw": 26.5,
+        "pitch": 3.5,
+        "roll": -3.5,
+        "expr": "coil",
+        "lighting": "cinematic"
+      },
+      "decoded_pose": {
+        "yaw": 29.35,
+        "pitch": -0.75,
+        "roll": -2.32
+      },
+      "latent_r": 0.6429,
+      "cat_hits": 9,
+      "yaw_err_deg": 2.85,
+      "expr_mae": 0.1619,
+      "metrics": {
+        "a_matched": {
+          "psnr_db": 21.602,
+          "mae": 0.0303,
+          "rgb_r": 0.6613,
+          "fg_rgb_r": 0.6464,
+          "silhouette_iou": 0.8798
+        },
+        "b1_face_on_neutral": {
+          "psnr_db": 21.073,
+          "mae": 0.0335,
+          "rgb_r": 0.7213,
+          "fg_rgb_r": 0.6593,
+          "silhouette_iou": 0.901
+        },
+        "b2_opposite_pose": {
+          "psnr_db": 20.904,
+          "mae": 0.0345,
+          "rgb_r": 0.6434,
+          "fg_rgb_r": 0.5434,
+          "silhouette_iou": 0.892
+        },
+        "b3_novel_expr1": {
+          "psnr_db": 21.114,
+          "mae": 0.0334,
+          "rgb_r": 0.7308,
+          "fg_rgb_r": 0.6753,
+          "silhouette_iou": 0.8926
+        },
+        "b4_novel_pose_expr2": {
+          "psnr_db": 20.901,
+          "mae": 0.0341,
+          "rgb_r": 0.6221,
+          "fg_rgb_r": 0.5484,
+          "silhouette_iou": 0.8951
+        }
+      },
+      "naive_copy_b1": {
+        "psnr_db": 17.936,
+        "mae": 0.0531,
+        "rgb_r": 0.3481,
+        "fg_rgb_r": 0.2947,
+        "silhouette_iou": 0.8525
+      }
+    }
+  ]
+}

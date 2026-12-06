@@ -269,17 +269,19 @@ def observability_mask(v: np.ndarray, cats: dict[str, str] | np.ndarray | None =
     no_eyes = ec == 0
     cyclops = ec == 1
     m[no_eyes, 15:24] = 0.0
-    m[no_eyes, 27:29] = 0.0
+    m[no_eyes, 26:30] = 0.0  # brow_arch (26), compound (27), protrusion (28), tear_trough (29) unused when eyeless
     m[cyclops, 16] = 0.0
     m[cyclops, 18:21] = 0.0
-    m[ec < 4, 19] = 0.0  # secondary eye pair dim only active for quad/hex
-    m[(ec != 3) & (ec != 5), 20] = 0.0  # tertiary ocellus
+    m[cyclops, 29] = 0.0     # tear_trough unused on cyclops
+    m[ec != 4, 19] = 0.0     # secondary eye pair dim only active on quad (ec == 4)
+    m[ec != 3, 20] = 0.0     # tertiary ocellus dim only active on triad (ec == 3)
 
     # 1: eye_type -> ["lidded", "lidless", "compound", "slit_pit"]
     et = c_idx[:, 1]
-    m[et == 2, 21] = 0.0  # compound eyes have no pupil slit
-    m[et == 2, 23] = 0.0  # or sclera
-    m[et != 2, 27] *= 0.25
+    m[et == 2, 17] = 0.0     # compound socket depth is fixed
+    m[et == 2, 21] = 0.0     # compound eyes have no pupil slit
+    m[et == 2, 23] = 0.0     # or sclera
+    m[et != 2, 27] = 0.0     # compound faceting only read when eye_type == "compound"
 
     # 2: nose_type -> ["none", "slits", "bridged", "snout"]
     nt = c_idx[:, 2]
@@ -290,10 +292,16 @@ def observability_mask(v: np.ndarray, cats: dict[str, str] | np.ndarray | None =
 
     # 3: mouth_type -> ["none", "lipped", "slit", "mandible", "orifice"]
     mt = c_idx[:, 3]
-    for d in (47, 48, 49, 50, 55, 58, 98):
+    for d in (48, 49, 50, 55, 58, 98):
         m[mt == 0, d] = 0.0
-    for d in (48, 55, 98):
-        m[mt == 2, d] = 0.0  # thin slit has no lips
+    for d in (48, 55, 58, 98):
+        m[mt == 2, d] = 0.0  # thin slit has no lips, philtrum, or lip pigment
+    for d in (50, 55, 58, 98):
+        m[mt == 3, d] = 0.0  # mandible uses 47 (spread) & 48 (length), no lower lip/slant/philtrum/lip_pig
+    for d in (50, 55, 58, 98):
+        m[mt == 4, d] = 0.0  # orifice uses 48 (ring) & 49 (radius), no lower lip/slant/philtrum/lip_pig
+    m[nt == 0, 58] = 0.0     # philtrum requires a nose/olfactory structure above the upper lip
+    m[(mt == 0) & (nt < 2), 44] = 0.0  # nasolabial fold gated off when mouthless and nose not bridged/snout
 
     # 4: ear_type -> ["none", "pinna", "frill", "tympanic"]
     eart = c_idx[:, 4]
@@ -312,12 +320,23 @@ def observability_mask(v: np.ndarray, cats: dict[str, str] | np.ndarray | None =
     tt = c_idx[:, 6]
     m[tt == 0, 69] = 0.0
     m[tt == 0, 70] = 0.0
-    m[tt != 3, 72] *= 0.2
+    m[tt == 3, 70] = 0.0     # cheek spines use dim 72 for length, not dim 70
+    m[tt != 3, 72] = 0.0     # cheek spine length only read when tendril_type == "cheek"
+
+    # 7: integument -> ["dermis", "scales", "carapace", "mucosal"]
+    integ = c_idx[:, 7]
+    m[integ == 2, 78] = 0.0  # vascular veining gated off on carapace
+    m[integ == 2, 87] = 0.0  # subsurface warmth gated off on carapace
+    m[integ == 2, 99] = 0.0  # vein tint gated off on carapace
+    m[integ >= 2, 88] = 0.0  # clearcoat gloss overridden by carapace (0.45) and mucosal (0.82)
+    m[integ == 3, 79] = 0.0  # pore roughness overwritten by mucosal roughness
 
     # 8: biolum_pattern -> ["none", "glyphs", "photophores", "veins", "rings"]
     bp = c_idx[:, 8]
     for d in (105, 106, 107, 108, 109):
         m[bp == 0, d] = 0.0
+    m[(bp == 1) | (bp == 3), 108] = 0.0  # cheek biolum lines unused on glyphs and veins
+    m[bp == 4, 109] = 0.0                # neck pulse veins unused on rings
 
     # Continuous gating for vein tint shift
     m[:, 99] *= np.clip((arr[:, 78] + 0.65) / 0.25, 0.0, 1.0)

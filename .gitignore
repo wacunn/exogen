@@ -9,7 +9,9 @@ look/
 stimuli/
 inversions/
 alienified/
+out_causal/
 models/inverse/encoder_latest.pt
 models/inverse/encoder_v2_*.pt
 models/inverse/live_*
 models/inverse_continual/
+models/inverse_set3/
