@@ -1,13 +1,10 @@
 """Live Training & Forward-Inverse Visual Monitor for EXO-GEN (`http://127.0.0.1:8765`).
 
-Streams real-time batch loss telemetry, validation R^2 / bauplan / expression curves, and per-epoch
-forward 3D re-renders (`Input Image` -> `Predicted Inverse Vector, Bauplan & Expression` -> `3D Forward
-Render of What the Model Sees`) on held-out multi-factor validation specimens plus a human portrait test.
+Streams live multi-task batch losses, unseen holdout curves, and isolated-worker 3D Forward(Inverse)
+re-renders for `HybridEncoderV2` (including optional side-by-side comparison against a frozen
+`--baseline-model` checkpoint and OOD human-portrait alienification).
 
-Runs neural inference on CPU and texture synthesis via NumPy in an isolated process so `train_inverse.py`
-retains 100% unthrottled PyTorch Metal (MPS) / CUDA training bandwidth.
-
-  python scripts/live_monitor.py --model-dir models/inverse --port 8765
+  python scripts/live_monitor.py --model-dir models/inverse_continual --baseline-model models/inverse/encoder_v2_initial_40k.pt --port 8765
 """
 from __future__ import annotations
 
@@ -15,10 +12,10 @@ import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
+import multiprocessing as mp
 import os
 import shutil
 import sys
-import threading
 import time
 from urllib.parse import urlparse
 
@@ -26,16 +23,6 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 sys.path.insert(0, REPO_ROOT)
 sys.path.insert(0, SCRIPT_DIR)
-
-import numpy as np
-import torch
-from PIL import Image
-
-from exogen.expressions import EXPRESSION_NAMES, N_EXPRESSIONS
-from exogen.latent import CAT_NAMES, CAT_OPTIONS, CAT_SIZES, DIM_NAMES, indices_to_cats
-from exogen.render import AlienRenderer, LIGHT_PRESET_NAMES, RenderSettings
-from invert import _center_square_crop, alienify_genome, invert_full
-from train_inverse import HybridEncoderV2
 
 
 HTML_PAGE = r"""<!DOCTYPE html>
@@ -74,10 +61,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .kpi-strip { display: flex; flex-wrap: wrap; gap: 8px; }
   .kpi {
     background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-    padding: 6px 11px; min-width: 105px;
+    padding: 6px 11px; min-width: 108px;
   }
   .kpi .lbl { color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; }
-  .kpi .val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; font-weight: 600; margin-top: 1px; }
+  .kpi .val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; font-weight: 600; margin-top: 1px; }
   .prog-wrap {
     width: 100%; height: 6px; background: #1a2233; border-radius: 999px; overflow: hidden; margin-bottom: 14px;
   }
@@ -93,13 +80,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
   }
   .card-hdr {
-    display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;
+    display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 8px; flex-wrap: wrap;
   }
   .card-hdr h2 { margin: 0; font-size: 13px; font-weight: 600; }
   .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 4px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-  canvas.chart { width: 100%; height: 170px; display: block; }
+  canvas.chart { width: 100%; height: 175px; display: block; }
   .epoch-bar {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
     margin-bottom: 12px; padding: 8px 12px; background: var(--panel);
@@ -114,25 +101,26 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .ep-btn.active { background: #1d3557; border-color: var(--cyan); color: #fff; font-weight: 600; }
   .specimens { display: flex; flex-direction: column; gap: 12px; }
   .spec-row {
-    display: grid; grid-template-columns: 205px 205px 1fr; gap: 14px;
+    display: grid; grid-template-columns: 185px 185px 185px 1fr; gap: 13px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
     align-items: start;
   }
-  .spec-row.human-row { grid-template-columns: 195px 195px 195px 1fr; }
-  @media (max-width: 1050px) {
-    .spec-row, .spec-row.human-row { grid-template-columns: 1fr 1fr; }
+  .spec-row.no-base { grid-template-columns: 200px 200px 1fr; }
+  .spec-row.human-with-base { grid-template-columns: 170px 170px 170px 170px 1fr; }
+  @media (max-width: 1150px) {
+    .spec-row, .spec-row.no-base, .spec-row.human-with-base { grid-template-columns: 1fr 1fr; }
   }
   .img-col { display: flex; flex-direction: column; gap: 5px; }
   .img-col img {
     width: 100%; aspect-ratio: 1 / 1; object-fit: cover;
     border-radius: 8px; border: 1px solid var(--border); background: #090c12;
   }
-  .img-tag { font-weight: 600; font-size: 12px; display: flex; justify-content: space-between; }
-  .img-sub { color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, monospace; }
-  .inspector { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+  .img-tag { font-weight: 600; font-size: 11.5px; display: flex; justify-content: space-between; gap: 4px; }
+  .img-sub { color: var(--muted); font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, monospace; }
+  .inspector { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .sec-title {
     font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted);
-    display: flex; justify-content: space-between; align-items: center;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
   }
   .pills { display: flex; flex-wrap: wrap; gap: 5px; }
   .pill {
@@ -143,15 +131,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .pill.ok { border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7; background: rgba(16, 185, 129, 0.1); }
   .pill.miss { border-color: rgba(251, 191, 36, 0.45); color: #fcd34d; background: rgba(245, 158, 11, 0.1); }
   .pill.neutral { border-color: rgba(56, 189, 248, 0.4); color: #7dd3fc; background: rgba(14, 165, 233, 0.08); }
-  canvas.vec-plot { width: 100%; height: 68px; display: block; background: #0d121b; border-radius: 6px; border: 1px solid #1e283a; }
+  canvas.vec-plot { width: 100%; height: 66px; display: block; background: #0d121b; border-radius: 6px; border: 1px solid #1e283a; }
   .expr-grid {
-    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px;
   }
   @media (max-width: 720px) { .expr-grid { grid-template-columns: repeat(2, 1fr); } }
   .expr-cell {
     background: var(--panel2); border: 1px solid #1f293d; border-radius: 5px; padding: 4px 6px;
   }
-  .expr-hdr { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-bottom: 3px; font-family: ui-monospace, monospace; }
+  .expr-hdr { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-bottom: 3px; font-family: ui-monospace, monospace; }
   .bar-track { height: 4px; background: #0b0e14; border-radius: 2px; overflow: hidden; margin-bottom: 2px; }
   .bar-true { height: 100%; background: var(--cyan); }
   .bar-pred { height: 100%; background: var(--emerald); }
@@ -160,14 +148,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <body>
   <header>
     <div class="title-block">
-      <h1>EXO-GEN Inverse Network &mdash; Live Training &amp; Forward Re-Render Monitor</h1>
-      <p id="subtitle">Connecting to M4 Max training telemetry...</p>
+      <h1 id="main-title">EXO-GEN Continual Inverse Trainer &mdash; HybridEncoderV2 (40.5k &rarr; 1M Growing Pool)</h1>
+      <p id="subtitle">Connecting to M4 Max continual replay pipeline...</p>
     </div>
     <div class="kpi-strip">
-      <div class="kpi"><div class="lbl">Status</div><div class="val" id="k-status">Init</div></div>
-      <div class="kpi"><div class="lbl">Epoch / Batch</div><div class="val" id="k-epoch">--</div></div>
+      <div class="kpi"><div class="lbl">Phase</div><div class="val" id="k-status">Init</div></div>
+      <div class="kpi"><div class="lbl">Round / Batch</div><div class="val" id="k-epoch">--</div></div>
       <div class="kpi"><div class="lbl">Batch Loss</div><div class="val" id="k-loss">--</div></div>
-      <div class="kpi"><div class="lbl">Val Med / Mean R&sup2;</div><div class="val" id="k-r2">--</div></div>
+      <div class="kpi"><div class="lbl">7k-Holdout Med R&sup2;</div><div class="val" id="k-r2">--</div></div>
       <div class="kpi"><div class="lbl">Bauplan / Expr</div><div class="val" id="k-cat">--</div></div>
       <div class="kpi"><div class="lbl">Speed &amp; ETA</div><div class="val" id="k-eta">--</div></div>
     </div>
@@ -178,7 +166,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="charts-grid">
     <div class="card">
       <div class="card-hdr">
-        <h2>Live Multi-Task Batch Losses (Updates Every ~4s)</h2>
+        <h2>Live Multi-Task Batch Losses</h2>
         <div class="legend">
           <span><i class="dot" style="background:var(--cyan)"></i>Total</span>
           <span><i class="dot" style="background:var(--emerald)"></i>120-D Cont</span>
@@ -190,12 +178,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
     <div class="card">
       <div class="card-hdr">
-        <h2>Held-Out Unseen-Identity Validation Metrics</h2>
+        <h2>Zero-Leakage Unseen Holdout (Dashed Rose = Initial 40.5k v2 Baseline)</h2>
         <div class="legend">
-          <span><i class="dot" style="background:var(--emerald)"></i>Median R&sup2;</span>
-          <span><i class="dot" style="background:var(--cyan)"></i>Mean R&sup2;</span>
+          <span><i class="dot" style="background:var(--emerald)"></i>Continual Med R&sup2;</span>
+          <span><i class="dot" style="background:var(--cyan)"></i>Continual Mean R&sup2;</span>
           <span><i class="dot" style="background:var(--amber)"></i>Bauplan Acc</span>
-          <span><i class="dot" style="background:var(--violet)"></i>Expression R&sup2;</span>
+          <span><i class="dot" style="background:var(--violet)"></i>Expr R&sup2;</span>
+          <span><i class="dot" style="background:var(--rose)"></i>Initial 40k v2</span>
         </div>
       </div>
       <canvas id="val-chart" class="chart"></canvas>
@@ -219,9 +208,9 @@ function fmtTime(sec) {
   return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
-function drawChart(canvas, seriesList, xKey, yMinFixed, yMaxFixed) {
+function drawChart(canvas, seriesList, xKey, yMinFixed, yMaxFixed, refLineY) {
   const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth || 480, h = canvas.clientHeight || 170;
+  const w = canvas.clientWidth || 480, h = canvas.clientHeight || 175;
   if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
     canvas.width = w * dpr; canvas.height = h * dpr;
   }
@@ -230,14 +219,15 @@ function drawChart(canvas, seriesList, xKey, yMinFixed, yMaxFixed) {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
 
-  const padL = 38, padR = 10, padT = 8, padB = 20;
+  const padL = 40, padR = 10, padT = 8, padB = 20;
   const pw = w - padL - padR, ph = h - padT - padB;
 
   let vals = [];
   seriesList.forEach(s => s.data.forEach(pt => { if (isFinite(pt[s.key])) vals.push(pt[s.key]); }));
+  if (refLineY != null && isFinite(refLineY)) vals.push(refLineY);
   if (!vals.length) {
     ctx.fillStyle = "#8b9bb4"; ctx.font = "12px system-ui";
-    ctx.fillText("Waiting for first data points...", padL + 10, padT + ph / 2);
+    ctx.fillText("Rendering initial high-LOD shards / waiting for first epoch...", padL + 8, padT + ph / 2);
     ctx.restore(); return;
   }
   let yMin = yMinFixed != null ? yMinFixed : Math.min(...vals);
@@ -251,7 +241,15 @@ function drawChart(canvas, seriesList, xKey, yMinFixed, yMaxFixed) {
     const gy = padT + (ph * i) / 4;
     const gv = yMax - (span * i) / 4;
     ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(padL + pw, gy); ctx.stroke();
-    ctx.fillText(gv.toFixed(2), 4, gy + 3);
+    ctx.fillText(gv.toFixed(2), 3, gy + 3);
+  }
+
+  if (refLineY != null && isFinite(refLineY)) {
+    const ry = padT + (1 - (Math.min(yMax, Math.max(yMin, refLineY)) - yMin) / span) * ph;
+    ctx.save();
+    ctx.strokeStyle = "#fb7185"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(padL, ry); ctx.lineTo(padL + pw, ry); ctx.stroke();
+    ctx.restore();
   }
 
   seriesList.forEach(s => {
@@ -277,7 +275,7 @@ function drawChart(canvas, seriesList, xKey, yMinFixed, yMaxFixed) {
 
 function drawVectorComparison(canvas, trueVec, predVec, uncVec, maskVec) {
   const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth || 460, h = canvas.clientHeight || 68;
+  const w = canvas.clientWidth || 460, h = canvas.clientHeight || 66;
   canvas.width = w * dpr; canvas.height = h * dpr;
   const ctx = canvas.getContext("2d");
   ctx.save(); ctx.scale(dpr, dpr);
@@ -290,7 +288,6 @@ function drawVectorComparison(canvas, trueVec, predVec, uncVec, maskVec) {
   const n = predVec.length;
   const dx = w / n;
 
-  // Uncertainty band
   if (uncVec && uncVec.length === n) {
     ctx.fillStyle = "rgba(52, 211, 153, 0.16)";
     for (let i = 0; i < n; i++) {
@@ -302,25 +299,20 @@ function drawVectorComparison(canvas, trueVec, predVec, uncVec, maskVec) {
     }
   }
 
-  // Ground truth vector (cyan) if available
   if (trueVec && trueVec.length === n) {
     ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.4;
     ctx.beginPath();
-    let started = false;
     for (let i = 0; i < n; i++) {
-      const x = (i + 0.5) * dx;
-      const y = midY - trueVec[i] * (midY - 5);
-      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      const x = (i + 0.5) * dx, y = midY - trueVec[i] * (midY - 5);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
     ctx.stroke();
   }
 
-  // Predicted vector (emerald)
   ctx.strokeStyle = "#34d399"; ctx.lineWidth = 1.5;
   ctx.beginPath();
   for (let i = 0; i < n; i++) {
-    const x = (i + 0.5) * dx;
-    const y = midY - predVec[i] * (midY - 5);
+    const x = (i + 0.5) * dx, y = midY - predVec[i] * (midY - 5);
     if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   }
   ctx.stroke();
@@ -334,8 +326,9 @@ function renderSnapshot(snap) {
 
   snap.items.forEach((item, idx) => {
     const isHuman = item.kind === "human";
+    const hasBase = !!item.v2_url;
     const row = document.createElement("div");
-    row.className = "spec-row" + (isHuman ? " human-row" : "");
+    row.className = "spec-row" + (isHuman && hasBase ? " human-with-base" : (!hasBase ? " no-base" : ""));
 
     const inCol = `
       <div class="img-col">
@@ -344,24 +337,30 @@ function renderSnapshot(snap) {
         <div class="img-sub">${item.input_sub}</div>
       </div>`;
 
+    const baseCol = hasBase ? `
+      <div class="img-col">
+        <div class="img-tag"><span>Initial 40.5k v2</span><span style="color:var(--rose)">Baseline</span></div>
+        <img src="${item.v2_url}" alt="v2 baseline" />
+        <div class="img-sub">${item.v2_sub}</div>
+      </div>` : "";
+
+    const stageTag = snap.stage === "stage2_refined" ? "Refined" : "Continual v2+";
     const fwdCol = `
       <div class="img-col">
-        <div class="img-tag"><span>What Model Sees (Ep ${snap.epoch})</span><span style="color:var(--emerald)">Forward(Inverse)</span></div>
+        <div class="img-tag"><span>What Model Sees (Rd ${snap.epoch})</span><span style="color:var(--emerald)">${stageTag}</span></div>
         <img src="${item.rerender_url}?v=${snap.ts}" alt="rerender" />
         <div class="img-sub">${item.rerender_sub}</div>
       </div>`;
 
     const alienCol = isHuman && item.alien_url ? `
       <div class="img-col">
-        <div class="img-tag"><span>Alienified Twin (spire)</span><span style="color:var(--violet)">Xenotype</span></div>
+        <div class="img-tag"><span>Alienified (spire)</span><span style="color:var(--violet)">Xenotype</span></div>
         <img src="${item.alien_url}?v=${snap.ts}" alt="alienified" />
         <div class="img-sub">${item.alien_sub}</div>
       </div>` : "";
 
     const pillsHtml = item.cat_compare.map(c => {
-      if (isHuman) {
-        return `<span class="pill neutral">${c.trait}: ${c.pred} (${Math.round(c.prob * 100)}%)</span>`;
-      }
+      if (isHuman) return `<span class="pill neutral">${c.trait}: ${c.pred} (${Math.round(c.prob * 100)}%)</span>`;
       const cls = c.match ? "ok" : "miss";
       const txt = c.match ? `${c.trait}: ${c.pred} ✓` : `${c.trait}: ${c.pred} (true: ${c.true})`;
       return `<span class="pill ${cls}">${txt}</span>`;
@@ -378,9 +377,10 @@ function renderSnapshot(snap) {
         </div>`;
     }).join("");
 
+    const deltaInfo = (!isHuman && item.v2_r != null) ? ` (init 40k: r=${item.v2_r.toFixed(2)}, ${item.v2_cat}/10)` : "";
     const vecMetric = isHuman
-      ? `Mean Uncertainty σ = ${item.mean_unc.toFixed(3)} | Top traits: ${item.top_traits.slice(0, 3).join(", ")}`
-      : `Active 120-D Pearson r = ${item.r_val.toFixed(3)} | Masked MAE = ${item.mae_val.toFixed(3)} | Bauplan ${item.cat_hits}/10`;
+      ? `Mean σ = ${item.mean_unc.toFixed(3)} | Top: ${item.top_traits.slice(0, 3).join(", ")}`
+      : `Pearson r = ${item.r_val.toFixed(3)} | MAE = ${item.mae_val.toFixed(3)} | Bauplan ${item.cat_hits}/10${deltaInfo}`;
 
     const inspCol = `
       <div class="inspector">
@@ -390,16 +390,16 @@ function renderSnapshot(snap) {
         </div>
         <div class="pills">${pillsHtml}</div>
         <div class="sec-title">
-          <span>120-D Continuous Vector ${isHuman ? "(Predicted μ ± σ)" : "(Cyan = True, Emerald = Predicted μ ± σ)"}</span>
+          <span>120-D Continuous Vector ${isHuman ? "(Predicted μ ± σ)" : "(Cyan = True, Emerald = Continual v2+ μ ± σ)"}</span>
         </div>
         <canvas class="vec-plot" id="vec-canvas-${idx}"></canvas>
         <div class="sec-title">
-          <span>10 Continuous Expression Channels (${isHuman ? "Decoded [0..1]" : "Top=True Cyan, Bottom=Predicted Emerald"})</span>
+          <span>10 Continuous Expression Channels</span>
         </div>
         <div class="expr-grid">${exprHtml}</div>
       </div>`;
 
-    row.innerHTML = inCol + fwdCol + alienCol + inspCol;
+    row.innerHTML = inCol + baseCol + fwdCol + alienCol + inspCol;
     container.appendChild(row);
 
     requestAnimationFrame(() => {
@@ -414,24 +414,39 @@ async function poll() {
     const r = await fetch("/api/state", { cache: "no-store" });
     const data = await r.json();
     const t = data.telemetry || {};
+    const v2b = t.v2_baseline || null;
 
-    document.getElementById("k-status").textContent = (t.status || "starting").toUpperCase();
-    document.getElementById("k-status").style.color = t.status === "completed" ? "var(--emerald)" : "var(--cyan)";
-    if (t.epoch) {
+    const stLabel = t.phase || (t.status || "starting").toUpperCase();
+    document.getElementById("k-status").textContent = (t.status || "init").toUpperCase();
+    document.getElementById("k-status").style.color = t.status === "completed" ? "var(--emerald)" : (t.status === "rendering" ? "var(--amber)" : "var(--cyan)");
+
+    document.getElementById("subtitle").textContent =
+      `${stLabel} • ${t.params_m || 26.76}M params HybridEncoderV2 • ${t.n_val || 7000} zero-leakage unseen holdout faces`;
+
+    if (t.status === "rendering") {
+      document.getElementById("k-epoch").textContent = `${t.batch || 0}/${t.steps_per_epoch || 0} imgs`;
+      const rPct = Math.min(100, ((t.batch || 0) / Math.max(1, t.steps_per_epoch || 1)) * 100);
+      document.getElementById("prog-bar").style.width = `${rPct.toFixed(1)}%`;
+    } else if (t.epoch) {
       document.getElementById("k-epoch").textContent = `Ep ${t.epoch}/${t.total_epochs} (${t.batch}/${t.steps_per_epoch})`;
       const pct = Math.min(100, ((t.global_step || 0) / Math.max(1, t.total_steps || 1)) * 100);
       document.getElementById("prog-bar").style.width = `${pct.toFixed(1)}%`;
-      document.getElementById("subtitle").textContent =
-        `HybridEncoderV2 (${t.arch}, ${t.params_m}M params) on Apple M4 Max Metal • ${t.n_train?.toLocaleString()} train / ${t.n_val?.toLocaleString()} unseen-ID val`;
     }
+
     if (t.latest_step) {
       document.getElementById("k-loss").textContent = `${t.latest_step.loss.toFixed(3)} (c:${t.latest_step.cont.toFixed(2)})`;
     }
+
     if (t.val_history && t.val_history.length) {
       const lv = t.val_history[t.val_history.length - 1];
-      document.getElementById("k-r2").textContent = `${lv.median_r2.toFixed(3)} / ${lv.mean_r2.toFixed(3)}`;
+      const baseStr = v2b ? ` (v2: ${v2b.median_r2.toFixed(3)})` : "";
+      document.getElementById("k-r2").textContent = `${lv.median_r2.toFixed(3)}${baseStr}`;
       document.getElementById("k-cat").textContent = `${(lv.cat_acc * 100).toFixed(1)}% / R² ${lv.expr_r2.toFixed(2)}`;
+    } else if (v2b) {
+      document.getElementById("k-r2").textContent = `-- (v2: ${v2b.median_r2.toFixed(3)})`;
+      document.getElementById("k-cat").textContent = `v2: ${(v2b.mean_cat_accuracy * 100).toFixed(1)}%`;
     }
+
     if (t.imgs_per_sec) {
       document.getElementById("k-eta").textContent = `${Math.round(t.imgs_per_sec)} img/s • ${fmtTime(t.eta_sec)}`;
     }
@@ -442,7 +457,7 @@ async function poll() {
       { key: "cont", color: "#34d399", data: steps },
       { key: "cat", color: "#fbbf24", data: steps },
       { key: "expr", color: "#a78bfa", data: steps },
-    ], "step", 0.0, null);
+    ], "step", null, null, null);
 
     const vals = t.val_history || [];
     drawChart(document.getElementById("val-chart"), [
@@ -450,14 +465,16 @@ async function poll() {
       { key: "mean_r2", color: "#38bdf8", data: vals },
       { key: "cat_acc", color: "#fbbf24", data: vals },
       { key: "expr_r2", color: "#a78bfa", data: vals },
-    ], "epoch", -0.05, 1.0);
+    ], "epoch", -0.05, 1.0, v2b ? v2b.median_r2 : null);
 
     const epochs = data.epochs || [];
     const epBar = document.getElementById("epoch-bar");
     const btnHtml = [`<span class="lbl">Forward-Model ("What the Model Sees") Snapshot:</span>`];
     btnHtml.push(`<button class="ep-btn ${selectedEpoch === 'latest' ? 'active' : ''}" onclick="selectEp('latest')">Live Latest</button>`);
     epochs.forEach(ep => {
-      const label = ep === 0 ? "Ep 0 (Untrained)" : `Ep ${ep}`;
+      const sMeta = data.snapshots && data.snapshots[String(ep)];
+      const stg = sMeta && sMeta.stage === "stage2_refined" ? "+RC" : "";
+      const label = ep === 0 ? "Rd 0 (Initial 40k)" : `Rd ${ep}${stg}`;
       btnHtml.push(`<button class="ep-btn ${selectedEpoch === ep ? 'active' : ''}" onclick="selectEp(${ep})">${label}</button>`);
     });
     epBar.innerHTML = btnHtml.join("");
@@ -491,14 +508,16 @@ setInterval(poll, 2000);
 
 
 class MonitorState:
-    def __init__(self, model_dir: str, human_image: str | None = None):
+    def __init__(self, model_dir: str, baseline_model: str | None = None, human_image: str | None = None):
         self.model_dir = os.path.abspath(model_dir)
         self.media_dir = os.path.join(self.model_dir, "live_media")
         os.makedirs(self.media_dir, exist_ok=True)
+        self.snap_path = os.path.join(self.model_dir, "live_snapshots.json")
+        self.baseline_model = baseline_model
         self.human_image = human_image
-        self.lock = threading.Lock()
         self.snapshots: dict[str, dict] = {}
         self.epochs: list[int] = []
+        self.v2_cache: dict[int | str, dict] = {}
         self._stop = False
 
     def read_telemetry(self) -> dict:
@@ -511,31 +530,88 @@ class MonitorState:
                 pass
         return {"status": "initializing"}
 
+    def write_snapshots(self):
+        tmp = f"{self.snap_path}.tmp.{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump(dict(epochs=list(self.epochs), snapshots=dict(self.snapshots)), f)
+        os.replace(tmp, self.snap_path)
+
     def get_api_payload(self) -> dict:
-        with self.lock:
-            return dict(
-                telemetry=self.read_telemetry(),
-                epochs=list(self.epochs),
-                snapshots=dict(self.snapshots),
-            )
+        epochs, snapshots = [], {}
+        if os.path.exists(self.snap_path):
+            try:
+                with open(self.snap_path) as f:
+                    sd = json.load(f)
+                epochs = sd.get("epochs", [])
+                snapshots = sd.get("snapshots", {})
+            except Exception:
+                pass
+        return dict(
+            telemetry=self.read_telemetry(),
+            epochs=epochs,
+            snapshots=snapshots,
+        )
+
+
+def _populate_v2_cache(state: MonitorState, renderer: AlienRenderer, refs: list[dict]):
+    if not state.baseline_model or not os.path.exists(state.baseline_model) or state.v2_cache:
+        return
+    m2, ck2 = load(state.baseline_model, dev=torch.device("cpu"))
+    for idx, ref in enumerate(refs[:4]):
+        in_name = f"ref_{idx}_input.jpg"
+        in_dst = os.path.join(state.media_dir, in_name)
+        if not os.path.exists(in_dst) and os.path.exists(ref["image_path"]):
+            shutil.copyfile(ref["image_path"], in_dst)
+        src_im = Image.open(in_dst).convert("RGB")
+        res2 = invert_full(m2, ck2, src_im, center_crop=False)
+        v2_name = f"v2_base_ref_{idx}.jpg"
+        v2_dst = os.path.join(state.media_dir, v2_name)
+        p2 = res2["pose_deg"]
+        bg_ref = tuple(ref["background"]) if "background" in ref and ref["background"] is not None else None
+        renderer.render(res2["vector"], v2_dst, yaw_deg=p2["yaw"], pitch_deg=p2["pitch"], roll_deg=p2["roll"], cats=res2["cats"], expr=res2["expression"], lighting=res2["lighting"], background=bg_ref)
+
+        v_gt = np.asarray(ref["vector"], dtype=np.float32)
+        m_gt = np.asarray(ref["mask"], dtype=np.float32) > 0.5
+        cats_gt = indices_to_cats(np.asarray(ref["cats"], dtype=np.int64))
+        r2_val = float(np.corrcoef(v_gt[m_gt], res2["vector"][m_gt])[0, 1]) if m_gt.sum() > 4 else 0.0
+        c_hits = sum(int(res2["cats"][k] == cats_gt[k]) for k in CAT_NAMES)
+        state.v2_cache[idx] = dict(
+            url=f"/media/{v2_name}",
+            sub=f"v2 r={r2_val:.2f}, {c_hits}/10 cat | yaw {p2['yaw']:+.0f}°",
+            r=r2_val,
+            cat=c_hits,
+        )
+
+    if state.human_image and os.path.exists(state.human_image):
+        src_h = Image.open(state.human_image).convert("RGB")
+        res_h2 = invert_full(m2, ck2, src_h, portrait_framing=True)
+        v2_h_name = "v2_base_human.jpg"
+        v2_h_dst = os.path.join(state.media_dir, v2_h_name)
+        ph2 = res_h2["pose_deg"]
+        ch2 = res_h2["cats"]
+        renderer.render(res_h2["vector"], v2_h_dst, yaw_deg=ph2["yaw"], pitch_deg=ph2["pitch"], roll_deg=ph2["roll"], cats=ch2, expr=res_h2["expression"], lighting="portrait")
+        state.v2_cache["human"] = dict(
+            url=f"/media/{v2_h_name}",
+            sub=f"v2: {ch2['eye_count']}/{ch2['eye_type']}, {ch2['nose_type']}",
+        )
 
 
 def _build_snapshot(
     epoch: int,
-    model: HybridEncoderV2,
+    stage: str,
+    model,
     ck_meta: dict,
     renderer: AlienRenderer,
     refs: list[dict],
     human_path: str | None,
-    media_dir: str,
+    state: MonitorState,
 ) -> dict:
     items = []
     ts = int(time.time())
 
-    # Render up to 4 diverse held-out validation aliens
     for idx, ref in enumerate(refs[:4]):
         in_name = f"ref_{idx}_input.jpg"
-        in_dst = os.path.join(media_dir, in_name)
+        in_dst = os.path.join(state.media_dir, in_name)
         if not os.path.exists(in_dst) and os.path.exists(ref["image_path"]):
             shutil.copyfile(ref["image_path"], in_dst)
 
@@ -545,7 +621,8 @@ def _build_snapshot(
         pose_pr = res["pose_deg"]
 
         rr_name = f"ep{epoch:02d}_ref_{idx}_rerender.jpg"
-        rr_dst = os.path.join(media_dir, rr_name)
+        rr_dst = os.path.join(state.media_dir, rr_name)
+        bg_ref = tuple(ref["background"]) if "background" in ref and ref["background"] is not None else None
         renderer.render(
             v_pr,
             rr_dst,
@@ -555,12 +632,12 @@ def _build_snapshot(
             cats=cats_pr,
             expr=e_pr,
             lighting=res["lighting"],
+            background=bg_ref,
         )
 
         v_gt = np.asarray(ref["vector"], dtype=np.float32)
         m_gt = np.asarray(ref["mask"], dtype=np.float32)
-        c_gt_idx = np.asarray(ref["cats"], dtype=np.int64)
-        cats_gt = indices_to_cats(c_gt_idx)
+        cats_gt = indices_to_cats(np.asarray(ref["cats"], dtype=np.int64))
         e_gt = np.asarray(ref["expr"], dtype=np.float32)
         pose_gt = ref["pose"]
         light_gt = LIGHT_PRESET_NAMES[int(ref["lighting"])]
@@ -588,13 +665,18 @@ def _build_snapshot(
 
         true_top_e = [f"{EXPRESSION_NAMES[j]}:{e_gt[j]:.2f}" for j in np.argsort(-e_gt) if e_gt[j] > 0.08][:2]
         pred_top_e = res["top_expressions"][:2]
+        v2_info = state.v2_cache.get(idx)
 
         items.append(
             dict(
                 kind="val_alien",
-                title=f"Held-Out Val #{ref['dataset_index']}",
+                title=f"Unseen Val #{ref['dataset_index']}",
                 input_url=f"/media/{in_name}",
                 input_sub=f"true: {', '.join(true_top_e) or 'neutral'} | yaw {pose_gt[0]:+.0f}° | {light_gt}",
+                v2_url=v2_info["url"] if v2_info else None,
+                v2_sub=v2_info["sub"] if v2_info else "",
+                v2_r=v2_info["r"] if v2_info else None,
+                v2_cat=v2_info["cat"] if v2_info else None,
                 rerender_url=f"/media/{rr_name}",
                 rerender_sub=f"pred: {', '.join(pred_top_e) or 'neutral'} | yaw {pose_pr['yaw']:+.0f}° | {res['lighting']}",
                 r_val=round(r_val, 4),
@@ -612,46 +694,42 @@ def _build_snapshot(
             )
         )
 
-    # Zero-shot human portrait test ("What the Model Sees" + Live Alienified Twin)
     if human_path and os.path.exists(human_path):
         in_h_name = "human_probe_input.jpg"
-        in_h_dst = os.path.join(media_dir, in_h_name)
+        in_h_dst = os.path.join(state.media_dir, in_h_name)
         src_h = Image.open(human_path).convert("RGB")
         cropped_h = _center_square_crop(src_h, portrait_framing=True)
         if not os.path.exists(in_h_dst):
-            cropped_h.resize((288, 288), Image.LANCZOS).save(in_h_dst, quality=93)
+            cropped_h.resize((320, 320), Image.LANCZOS).save(in_h_dst, quality=94)
 
         res_h = invert_full(model, ck_meta, src_h, portrait_framing=True)
         vh, ch, eh, ph = res_h["vector"], res_h["cats"], res_h["expression"], res_h["pose_deg"]
 
         rr_h_name = f"ep{epoch:02d}_human_direct.jpg"
-        rr_h_dst = os.path.join(media_dir, rr_h_name)
+        rr_h_dst = os.path.join(state.media_dir, rr_h_name)
         renderer.render(vh, rr_h_dst, yaw_deg=ph["yaw"], pitch_deg=ph["pitch"], roll_deg=ph["roll"], cats=ch, expr=eh, lighting="portrait")
 
-        va, ca, ea = alienify_genome(res_h, species="spire")
+        va, ca, ea = alienify_genome(res_h, species="spire", seed_suffix="live_human_probe")
         al_h_name = f"ep{epoch:02d}_human_spire.jpg"
-        al_h_dst = os.path.join(media_dir, al_h_name)
+        al_h_dst = os.path.join(state.media_dir, al_h_name)
         renderer.render(va, al_h_dst, yaw_deg=ph["yaw"], pitch_deg=ph["pitch"], roll_deg=ph["roll"], cats=ca, expr=ea, lighting="portrait")
 
         cat_compare_h = [
-            dict(
-                trait=cid.replace("_type", "").replace("_pattern", ""),
-                pred=ch[cid],
-                true="",
-                match=True,
-                prob=res_h["cat_probs"][cid][ch[cid]],
-            )
+            dict(trait=cid.replace("_type", "").replace("_pattern", ""), pred=ch[cid], true="", match=True, prob=res_h["cat_probs"][cid][ch[cid]])
             for cid in CAT_NAMES
         ]
         top_tr = sorted([(abs(float(vh[d])), f"{DIM_NAMES[d]}={vh[d]:+.2f}") for d in range(len(vh))], reverse=True)[:4]
+        v2_h = state.v2_cache.get("human")
         items.append(
             dict(
                 kind="human",
                 title="Human Portrait Probe",
                 input_url=f"/media/{in_h_name}",
                 input_sub="OOD real-human face test",
+                v2_url=v2_h["url"] if v2_h else None,
+                v2_sub=v2_h["sub"] if v2_h else "",
                 rerender_url=f"/media/{rr_h_name}",
-                rerender_sub=f"bauplan: {ch['eye_count']}/{ch['eye_type']}, {ch['nose_type']}, {ch['mouth_type']}",
+                rerender_sub=f"v2+: {ch['eye_count']}/{ch['eye_type']}, {ch['nose_type']}, {ch['mouth_type']}",
                 alien_url=f"/media/{al_h_name}",
                 alien_sub=f"spire twin ({ca['eye_count']} eyes, {ca['biolum_pattern']})",
                 mean_unc=round(float(np.mean(res_h["uncertainty"])), 4),
@@ -668,21 +746,33 @@ def _build_snapshot(
             )
         )
 
-    return dict(epoch=epoch, ts=ts, items=items)
+    return dict(epoch=epoch, stage=stage, ts=ts, items=items)
 
 
-def _watcher_loop(state: MonitorState, arch_default: str = "base"):
+def _watcher_loop(model_dir: str, baseline_model: str | None, human_image: str | None):
+    global np, torch, Image, EXPRESSION_NAMES, N_EXPRESSIONS, CAT_NAMES, CAT_SIZES, DIM_NAMES, indices_to_cats, AlienRenderer, LIGHT_PRESET_NAMES, RenderSettings, _center_square_crop, alienify_genome, invert_full, load, HybridEncoderV2
+    import numpy as np
+    import torch
+    from PIL import Image
+
+    from exogen.expressions import EXPRESSION_NAMES, N_EXPRESSIONS
+    from exogen.latent import CAT_NAMES, CAT_SIZES, DIM_NAMES, indices_to_cats
+    from exogen.render import AlienRenderer, LIGHT_PRESET_NAMES, RenderSettings
+    from invert import _center_square_crop, alienify_genome, invert_full, load
+    from train_inverse import HybridEncoderV2
+
+    state = MonitorState(model_dir=model_dir, baseline_model=baseline_model, human_image=human_image)
     torch.set_num_threads(2)
     renderer = AlienRenderer(
         RenderSettings(
             engine="EEVEE",
-            size=256,
+            size=320,
             samples=8,
             texture_size=512,
-            texture_backend="numpy",  # Zero contention with PyTorch MPS training!
-            mesh_lod="fast",
+            texture_backend="numpy",  # Zero contention with Metal MPS training!
+            mesh_lod="high",
             file_format="JPEG",
-            jpeg_quality=92,
+            jpeg_quality=94,
         )
     )
 
@@ -702,58 +792,60 @@ def _watcher_loop(state: MonitorState, arch_default: str = "base"):
             time.sleep(1.0)
             continue
 
-        # Render Untrained Epoch-0 baseline immediately so user has visual before/after reference right away
+        _populate_v2_cache(state, renderer, refs)
+
         if not did_init_baseline and refs:
             tel = state.read_telemetry()
-            arch = tel.get("arch", arch_default)
             torch.manual_seed(0)
-            m0 = HybridEncoderV2(arch=arch).eval()
-            ck0 = dict(kind="hybrid_v2", arch=arch, size=224, _device=torch.device("cpu"))
-            snap0 = _build_snapshot(0, m0, ck0, renderer, refs, state.human_image, state.media_dir)
-            with state.lock:
-                state.snapshots["0"] = snap0
-                if 0 not in state.epochs:
-                    state.epochs.append(0)
-                    state.epochs.sort()
+            if state.baseline_model and os.path.exists(state.baseline_model):
+                m0, ck0 = load(state.baseline_model, dev=torch.device("cpu"))
+                stage0 = "initial_40k"
+            else:
+                m0 = HybridEncoderV2(arch=tel.get("arch", "base")).eval()
+                ck0 = dict(kind="hybrid_v2", arch=tel.get("arch", "base"), size=224, _device=torch.device("cpu"))
+                stage0 = "untrained"
+            snap0 = _build_snapshot(0, stage0, m0, ck0, renderer, refs, state.human_image, state)
+            state.snapshots["0"] = snap0
+            if 0 not in state.epochs:
+                state.epochs.append(0)
+                state.epochs.sort()
+            state.write_snapshots()
             did_init_baseline = True
-            print("[live_monitor] Rendered Epoch 0 untrained baseline snapshot", flush=True)
+            print("[live_monitor] Rendered Epoch 0 baseline + frozen v2 reference cards", flush=True)
 
         if os.path.exists(ckpt_path):
             try:
-                ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+                m, ck = load(ckpt_path, dev=torch.device("cpu"))
                 ep = int(ck.get("epoch", 1))
+                stg = str(ck.get("stage", "stage1"))
                 if ep > last_ckpt_epoch:
-                    m = HybridEncoderV2(
-                        arch=ck.get("arch", arch_default),
-                        cat_sizes=ck.get("cat_sizes", CAT_SIZES),
-                        n_expr=ck.get("n_expr", N_EXPRESSIONS),
-                    )
-                    sd = {k: v.float() if torch.is_tensor(v) and v.is_floating_point() else v for k, v in ck["state"].items()}
-                    m.load_state_dict(sd)
-                    m.eval()
-                    ck["_device"] = torch.device("cpu")
-                    snap = _build_snapshot(ep, m, ck, renderer, refs, state.human_image, state.media_dir)
-                    with state.lock:
-                        state.snapshots[str(ep)] = snap
-                        if ep not in state.epochs:
-                            state.epochs.append(ep)
-                            state.epochs.sort()
+                    snap = _build_snapshot(ep, stg, m, ck, renderer, refs, state.human_image, state)
+                    state.snapshots[str(ep)] = snap
+                    if ep not in state.epochs:
+                        state.epochs.append(ep)
+                        state.epochs.sort()
+                    state.write_snapshots()
                     last_ckpt_epoch = ep
-                    print(f"[live_monitor] Rendered Epoch {ep} forward-inverse snapshot", flush=True)
+                    print(f"[live_monitor] Rendered Epoch {ep} ({stg}) forward-inverse snapshot", flush=True)
             except Exception as exc:
                 print(f"[live_monitor] Transient checkpoint read warning: {exc}", flush=True)
 
         time.sleep(2.0)
 
 
-def run_server(model_dir: str, port: int = 8765, human_image: str | None = None):
-    state = MonitorState(model_dir=model_dir, human_image=human_image)
-    worker = threading.Thread(target=_watcher_loop, args=(state,), daemon=True)
+class _ReuseHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
+def run_server(model_dir: str, port: int = 8765, baseline_model: str | None = None, human_image: str | None = None):
+    state = MonitorState(model_dir=model_dir, baseline_model=baseline_model, human_image=human_image)
+    ctx = mp.get_context("spawn")
+    worker = ctx.Process(target=_watcher_loop, args=(state.model_dir, baseline_model, human_image), daemon=True)
     worker.start()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
-            return  # Keep logs quiet
+            return
 
         def do_GET(self):
             parsed = urlparse(self.path)
@@ -795,7 +887,7 @@ def run_server(model_dir: str, port: int = 8765, human_image: str | None = None)
             self.send_response(404)
             self.end_headers()
 
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd = _ReuseHTTPServer(("127.0.0.1", port), Handler)
     print(f"[live_monitor] Serving live dashboard at http://127.0.0.1:{port}", flush=True)
     httpd.serve_forever()
 
@@ -803,7 +895,8 @@ def run_server(model_dir: str, port: int = 8765, human_image: str | None = None)
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-dir", default="models/inverse")
+    ap.add_argument("--baseline-model", default=None)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--human-image", default=None)
     a = ap.parse_args()
-    run_server(a.model_dir, port=a.port, human_image=a.human_image)
+    run_server(a.model_dir, port=a.port, baseline_model=a.baseline_model, human_image=a.human_image)

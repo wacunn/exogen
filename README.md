@@ -46,7 +46,9 @@ scripts/render_stimuli.py   batch renderer writing PNG/JPGs, CSV/NPY parameters,
 scripts/render_expressions.py render expression matrices, intensity sweeps, and animated GIF/WebP clips
 scripts/render_vector.py    render a single parameter vector or JSON file from the CLI
 scripts/make_dataset.py     multi-factor sharded dataset generator (expressions, lighting, pose, mutations)
+scripts/adhoc_producer.py   background ad-hoc shard producer streaming multi-factor faces during training
 scripts/train_inverse.py    HybridEncoderV2 multi-scale inverse network trainer with live telemetry
+scripts/train_continual_v2.py continual replay trainer with anchor replay and zero-leakage holdout isolation
 scripts/live_monitor.py     local HTTP monitor streaming batch losses and per-epoch 3D forward(inverse) renders
 scripts/invert.py           image-to-parameter inversion, uncertainty readout, and `--alienify` transfer
 scripts/alienify.py         one-command portrait-to-alien CLI (direct readout, xenotype twins, optional GIF)
@@ -224,11 +226,11 @@ python scripts/render_expressions.py --out renders/expr_demo --species saurian -
 
 ## Inverse Encoder & Portrait Transfer (`models/inverse/`)
 
-`HybridEncoderV2` (`scripts/train_inverse.py`, `26.8M` parameters) maps a single `224x224` RGB image back to:
+`HybridEncoderV2` (`scripts/train_inverse.py` & `scripts/train_continual_v2.py`, `26.8M` parameters), trained via continual experience replay across `494,500` unique multi-factor specimens (`~3.0M` presentations) and evaluated on `7,000` strictly unseen holdout specimens (`5,600` unseen identities, zero identity overlap), maps a single `224x224` RGB image back to:
 
-1. **10 discrete bauplan posteriors** (`93.2%` mean unseen-identity accuracy; `99.0%` eye count, `99.8%` horn type, `99.7%` tendril type, `98.3%` nose type).
-2. **120 continuous parameters and per-dimension uncertainties** (`median R² = 0.424`, `mean R² = 0.426` across observability-gated dimensions under random 3D poses, 4 lighting presets, varied backdrops, and active expressions; `r = 0.849` cross-condition identity correlation on unseen individuals).
-3. **10 continuous expression intensities** (`mean R² = 0.502`, `overall MAE = 0.052`) plus auxiliary 3D head pose (`1.25°` yaw MAE) and illumination preset (`99.7%`).
+1. **10 discrete bauplan posteriors** (`95.5%` mean unseen-identity accuracy; `99.9%` horn type, `99.9%` tendril type, `99.7%` eye count, `99.2%` nose type, `97.5%` bust type, `96.5%` mouth type, `93.3%` ear type, `92.1%` eye type, `91.5%` integument, `85.2%` bioluminescent pattern).
+2. **120 continuous parameters and per-dimension uncertainties** (`median R² = 0.576`, `mean R² = 0.523`, `MAE = 0.262`, with `56` dimensions above `R² = 0.60` and `29` above `R² = 0.80` across observability-gated traits under random 3D poses, 4 lighting presets, varied backdrops, and active expressions; `r = 0.898` cross-condition identity correlation on unseen individuals).
+3. **10 continuous expression intensities** (`mean R² = 0.651`, `overall MAE = 0.045`, `active MAE = 0.180`) plus auxiliary 3D head pose (`0.76°` yaw MAE) and illumination preset (`99.9%`).
 
 ![Held-Out Multi-Factor Alien Inversion](models/inversion_demo_sheet.png)
 
@@ -259,6 +261,11 @@ python scripts/live_monitor.py --model-dir models/inverse --port 8765
 # Render a multi-factor dataset and train HybridEncoderV2 on Apple Metal (MPS) or CUDA
 python scripts/make_dataset.py --out data/train_v04 --n 45000 --size 224 --engine EEVEE --samples 6 --fast --format jpg --workers 8
 python scripts/train_inverse.py --data data/train_v04 --out models/inverse --arch base --epochs 26 --batch 128
+
+# Continual ad-hoc shard streaming + experience-replay training (25% anchor replay + 75% fresh shards)
+python scripts/adhoc_producer.py --stream-dir data/stream_shards --shard-size 4000 --size 224 --workers 4 &
+python scripts/train_continual_v2.py --anchor-data data/train_v04 --stream-dir data/stream_shards \
+  --init-ckpt models/inverse/encoder_v2_initial_40k.pt --out models/inverse_continual --rounds 80
 
 # Turnkey 1,000,000-image sharded generation + streaming training (safe Ctrl-C resume)
 bash scripts/run_million_scale.sh 1000000 8 large 24

@@ -10,4 +10,6 @@ stimuli/
 inversions/
 alienified/
 models/inverse/encoder_latest.pt
+models/inverse/encoder_v2_initial_40k.pt
 models/inverse/live_*
+models/inverse_continual/

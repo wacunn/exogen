@@ -94,52 +94,63 @@ def _center_square_crop(img: Image.Image, portrait_framing: bool = False) -> Ima
     return img
 
 
-def invert_full(model, ck, img: Image.Image, center_crop: bool = True, portrait_framing: bool = False) -> dict:
+def _unpack_v2_dict(out: dict) -> dict:
+    vec = np.clip(out["mu"][0].cpu().numpy(), -1.0, 1.0).astype(np.float32)
+    sigma = torch.exp(0.5 * out["logvar"][0]).cpu().numpy().astype(np.float32)
+    expr = np.clip(out["expr"][0].cpu().numpy(), 0.0, 1.0).astype(np.float32)
+    pose_n = out["pose_norm"][0].cpu().numpy()
+    pose_deg = dict(
+        yaw=round(float(np.clip(pose_n[0] * 30.0, -45.0, 45.0)), 2),
+        pitch=round(float(np.clip(pose_n[1] * 15.0, -25.0, 25.0)), 2),
+        roll=round(float(np.clip(pose_n[2] * 10.0, -20.0, 20.0)), 2),
+    )
+    l_probs = torch.softmax(out["light_logits"][0], dim=-1).cpu().numpy()
+    lighting = LIGHT_PRESET_NAMES[int(l_probs.argmax())]
+
+    cats, cat_probs = {}, {}
+    for ci, cid in enumerate(CAT_NAMES):
+        probs = torch.softmax(out["cat_logits"][ci][0], dim=-1).cpu().numpy()
+        opts = CAT_OPTIONS[cid]
+        cats[cid] = opts[int(probs.argmax())]
+        cat_probs[cid] = {opts[j]: round(float(probs[j]), 4) for j in range(len(opts))}
+
+    expr_dict = {EXPRESSION_NAMES[i]: round(float(expr[i]), 4) for i in range(N_EXPRESSIONS)}
+    top_expr = [
+        f"{EXPRESSION_NAMES[i]}:{expr[i]:.2f}"
+        for i in np.argsort(-expr)
+        if expr[i] >= 0.12
+    ][:3]
+    return dict(
+        vector=vec,
+        uncertainty=sigma,
+        cats=cats,
+        cat_probs=cat_probs,
+        expression=expr,
+        expression_dict=expr_dict,
+        top_expressions=top_expr,
+        pose_deg=pose_deg,
+        lighting=lighting,
+    )
+
+
+def invert_full(
+    model,
+    ck,
+    img: Image.Image,
+    center_crop: bool = True,
+    portrait_framing: bool = False,
+) -> dict:
     dev = ck.get("_device", torch.device("cpu"))
     src = _center_square_crop(img.convert("RGB"), portrait_framing=portrait_framing) if center_crop else img.convert("RGB")
-    im = src.resize((ck["size"], ck["size"]), Image.BILINEAR)
+    sz = ck["size"]
+    im = src.resize((sz, sz), Image.BILINEAR)
     x = torch.from_numpy(np.asarray(im).transpose(2, 0, 1).copy()).float()[None].to(dev) / 255.0
     kind = ck.get("kind")
 
     with torch.no_grad():
         if kind == "hybrid_v2":
             out = model.forward_dict(x)
-            vec = np.clip(out["mu"][0].cpu().numpy(), -1.0, 1.0).astype(np.float32)
-            sigma = torch.exp(0.5 * out["logvar"][0]).cpu().numpy().astype(np.float32)
-            expr = np.clip(out["expr"][0].cpu().numpy(), 0.0, 1.0).astype(np.float32)
-            pose_n = out["pose_norm"][0].cpu().numpy()
-            pose_deg = dict(
-                yaw=round(float(np.clip(pose_n[0] * 30.0, -45.0, 45.0)), 2),
-                pitch=round(float(np.clip(pose_n[1] * 15.0, -25.0, 25.0)), 2),
-                roll=round(float(np.clip(pose_n[2] * 10.0, -20.0, 20.0)), 2),
-            )
-            l_probs = torch.softmax(out["light_logits"][0], dim=-1).cpu().numpy()
-            lighting = LIGHT_PRESET_NAMES[int(l_probs.argmax())]
-
-            cats, cat_probs = {}, {}
-            for ci, cid in enumerate(CAT_NAMES):
-                probs = torch.softmax(out["cat_logits"][ci][0], dim=-1).cpu().numpy()
-                opts = CAT_OPTIONS[cid]
-                cats[cid] = opts[int(probs.argmax())]
-                cat_probs[cid] = {opts[j]: round(float(probs[j]), 4) for j in range(len(opts))}
-
-            expr_dict = {EXPRESSION_NAMES[i]: round(float(expr[i]), 4) for i in range(N_EXPRESSIONS)}
-            top_expr = [
-                f"{EXPRESSION_NAMES[i]}:{expr[i]:.2f}"
-                for i in np.argsort(-expr)
-                if expr[i] >= 0.12
-            ][:3]
-            return dict(
-                vector=vec,
-                uncertainty=sigma,
-                cats=cats,
-                cat_probs=cat_probs,
-                expression=expr,
-                expression_dict=expr_dict,
-                top_expressions=top_expr,
-                pose_deg=pose_deg,
-                lighting=lighting,
-            )
+            return _unpack_v2_dict(out)
 
         if kind == "hybrid_v1":
             mu, lv, cat_logits = model(x)
@@ -203,8 +214,15 @@ def alienify_genome(
     v_src = np.asarray(inv_result["vector"], dtype=np.float32)
     expr_src = np.asarray(inv_result.get("expression", np.zeros(N_EXPRESSIONS)), dtype=np.float32)
 
-    # Deterministic species template anchored to the subject's latent hash so appendages stay stable per person
-    sig = hashlib.sha256(v_src.tobytes() + f"|{species}|{seed_suffix}".encode()).hexdigest()[:12]
+    # Stable species template seed: if `seed_suffix` is explicitly supplied (e.g., tracking the same
+    # subject across frames or training epochs), anchor strictly to `seed_suffix`; otherwise use coarse
+    # macro-cranial signs rather than raw IEEE-754 float bits so 1e-4 jitter never scrambles appendages.
+    if seed_suffix:
+        anchor_key = f"{species}|{seed_suffix}"
+    else:
+        coarse = "".join("+" if float(v_src[d]) >= 0.0 else "-" for d in (0, 3, 16, 45, 51))
+        anchor_key = f"{species}|{coarse}"
+    sig = hashlib.sha256(anchor_key.encode()).hexdigest()[:12]
     v_sp, cats_sp = sample_genome(f"alienify-{sig}", species=species, spread=0.36)
 
     # Retain facial homology where helpful so personal nasal/oral traits remain recognizable on the alien twin
@@ -319,7 +337,7 @@ if __name__ == "__main__":
     os.makedirs(a.out, exist_ok=True)
     model, ck = load(a.model)
     r = None
-    if a.rerender or alien_species:
+    if a.rerender or alien_species or ck.get("_refiner") is not None:
         from exogen.render import AlienRenderer, RenderSettings
         r = AlienRenderer(
             RenderSettings(
@@ -334,7 +352,7 @@ if __name__ == "__main__":
     sheet_rows = []
     for p in a.images:
         src_img = Image.open(p)
-        res = invert_full(model, ck, src_img, portrait_framing=a.human_portrait)
+        res = invert_full(model, ck, src_img, portrait_framing=a.human_portrait, refine_renderer=r)
         v, cats, expr = res["vector"], res["cats"], res["expression"]
         pose = res["pose_deg"]
         stem = os.path.splitext(os.path.basename(p))[0]
