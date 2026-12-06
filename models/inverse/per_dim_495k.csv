@@ -1,0 +1,121 @@
+dim,name,category,r2_masked,mae_masked,val_active_frac
+0,Cranial Elongation,cranial,0.6712,0.2329,1.000
+1,Occipital Crest,cranial,0.2312,0.3781,1.000
+2,Sagittal Ridge,cranial,0.9395,0.0970,1.000
+3,Face / Temporal Width,cranial,0.7871,0.1833,1.000
+4,Face Length,cranial,0.4389,0.2963,1.000
+5,Crown Tapering,cranial,0.5956,0.2600,1.000
+6,Skull Asymmetry,cranial,0.8961,0.1226,1.000
+7,Parietal Bulge,cranial,0.4146,0.3097,1.000
+8,Cranial Ridges,cranial,0.8888,0.1196,1.000
+9,Vault Height,cranial,0.8570,0.1619,1.000
+10,Occipital Protrusion,cranial,-0.0011,0.4116,1.000
+11,Forehead Slope,cranial,0.6129,0.2438,1.000
+12,Forehead Height,cranial,0.1863,0.3651,1.000
+13,Temple Hollowing,cranial,0.8201,0.1636,1.000
+14,Facial Robustness,cranial,0.4486,0.2976,1.000
+15,Primary Eye Size,orbital,0.9492,0.0900,0.892
+16,Inter-Orbital Spacing,orbital,0.9283,0.0999,0.799
+17,Orbital Depth,orbital,0.0052,0.4065,0.892
+18,Canthal Tilt (Slant),orbital,0.6018,0.2513,0.799
+19,Secondary Eye Pair,orbital,0.3770,0.3248,0.260
+20,Tertiary Ocellus,orbital,0.1275,0.4146,0.210
+21,Pupil Slit Ratio,orbital,0.6238,0.2654,0.730
+22,Iris Luminance,orbital,0.7257,0.1872,0.892
+23,Sclera Darkness,orbital,0.8933,0.1351,0.730
+24,Brow Ridge Overhang,orbital,0.8167,0.1743,1.000
+25,Brow Height,orbital,0.3415,0.3189,1.000
+26,Brow Arch,orbital,0.2948,0.3280,1.000
+27,Compound Faceting,orbital,0.3787,0.3535,0.345
+28,Eye Protrusion,orbital,0.0425,0.3978,0.892
+29,Under-Eye Tear Trough,orbital,0.4221,0.2946,1.000
+30,Nose Bridge Height,nasal,0.3337,0.3402,0.382
+31,Nostril Slit Width,nasal,0.3128,0.3459,0.678
+32,Olfactory Pit Depth,nasal,0.1526,0.3856,0.678
+33,Snout Projection,nasal,0.2805,0.3633,0.382
+34,Septum Hang,nasal,0.0995,0.4061,0.382
+35,Breathing Gills,nasal,0.7341,0.2102,1.000
+36,Nose Length,nasal,0.8099,0.1664,0.678
+37,Nose Bridge Width,nasal,0.2634,0.3505,0.382
+38,Nose Tip Upturn,nasal,0.6796,0.2293,0.382
+39,Nose Tip Projection,nasal,0.2831,0.3527,0.382
+40,Bridge Bump / Aquiline,nasal,0.1275,0.3995,0.382
+41,Nostril Wing Flare,nasal,0.6396,0.2358,0.678
+42,Nose Tip Width,nasal,0.1077,0.3934,0.382
+43,Nasal Crest,nasal,0.0729,0.4067,0.382
+44,Nasolabial Fold,nasal,0.2146,0.3560,1.000
+45,Jaw Width,mandibular,0.8535,0.1582,1.000
+46,Chin Projection,mandibular,0.6233,0.2434,1.000
+47,Mandible Split / Cleft,mandibular,0.5197,0.3069,0.817
+48,Upper Lip Fullness,mandibular,0.0161,0.4138,0.621
+49,Mouth Width,mandibular,0.4344,0.3038,0.817
+50,Mouth Corner Slant,mandibular,0.3123,0.3183,0.817
+51,Cheekbone Prominence,mandibular,0.9513,0.0846,1.000
+52,Cheekbone Height,mandibular,0.4911,0.2685,1.000
+53,Cheek Hollow / Fullness,mandibular,0.8406,0.1523,1.000
+54,Jaw Angle (Gonial),mandibular,0.8392,0.1561,1.000
+55,Lower Lip Fullness,mandibular,0.0282,0.4086,0.621
+56,Chin Width,mandibular,0.1398,0.3753,1.000
+57,Chin Height,mandibular,0.5074,0.2692,1.000
+58,Philtrum Depth,mandibular,-0.0002,0.4050,0.817
+59,Neck Thickness,mandibular,0.8396,0.1570,1.000
+60,Ear Size,appendages,0.6682,0.1871,0.720
+61,Ear Pointiness,appendages,0.7198,0.2124,0.469
+62,Ear Flare,appendages,0.6682,0.2300,0.469
+63,Ear Height,appendages,0.7041,0.1943,0.720
+64,Ear Lobe Length,appendages,0.5762,0.2572,0.469
+65,Ear Swept Frill,appendages,0.6061,0.2741,0.469
+66,Cranial Horn Size,appendages,0.8408,0.1513,0.459
+67,Horn Curvature,appendages,0.4447,0.2942,0.459
+68,Brow Horns,appendages,0.6240,0.2952,0.459
+69,Jaw Tendril Density,appendages,0.6102,0.2311,0.520
+70,Tendril Length,appendages,0.6877,0.1977,0.520
+71,Ear Fin Taper,appendages,0.5269,0.2765,0.469
+72,Cheek Spines,appendages,0.5503,0.2952,0.337
+73,Crest Serration,appendages,0.5008,0.2860,1.000
+74,Lateral Flanges,appendages,0.7951,0.1881,1.000
+75,Dermal Scale Density,epidermal,0.3358,0.3596,1.000
+76,Chitinous Plating,epidermal,0.5772,0.2842,1.000
+77,Skin Furrow / Age,epidermal,0.4309,0.3012,1.000
+78,Vascular Veining,epidermal,0.5204,0.2677,1.000
+79,Pore Roughness,epidermal,0.0429,0.4026,1.000
+80,Nodule Scatter,epidermal,0.5933,0.2497,1.000
+81,Scar / Callus Relief,epidermal,-0.0020,0.4066,1.000
+82,Subdermal Ridges,epidermal,0.4382,0.3063,1.000
+83,Wrinkle Frequency,epidermal,0.5228,0.2754,1.000
+84,Specular Wetness,epidermal,0.7141,0.2176,1.000
+85,Iridescent Sheen,epidermal,0.9221,0.0959,1.000
+86,Metallic Luster,epidermal,0.6034,0.2351,1.000
+87,Subsurface Warmth,epidermal,0.4195,0.3050,1.000
+88,Clearcoat Gloss,epidermal,0.1201,0.3883,1.000
+89,Armor Segmentation,epidermal,0.4537,0.3209,1.000
+90,Base Skin Hue,pigmentation,0.9809,0.0494,1.000
+91,Base Saturation,pigmentation,0.9398,0.0889,1.000
+92,Base Luminance,pigmentation,0.6770,0.2215,1.000
+93,Mottling Hue Shift,pigmentation,0.8751,0.1249,1.000
+94,Mottling Contrast,pigmentation,0.5454,0.2652,1.000
+95,Spot / Freckle Density,pigmentation,0.1278,0.3881,1.000
+96,Dorsal-Ventral Gradient,pigmentation,0.8905,0.1243,1.000
+97,Orbital Shadowing,pigmentation,0.3166,0.3295,1.000
+98,Lip Pigmentation,pigmentation,-0.0050,0.4132,0.621
+99,Vein Tint Shift,pigmentation,0.2664,0.3290,0.836
+100,Chitin Darkness,pigmentation,0.3619,0.3034,1.000
+101,Undertone Warmth,pigmentation,0.1233,0.3787,1.000
+102,Stripe Frequency,pigmentation,0.7400,0.1840,1.000
+103,Camouflage Noise,pigmentation,0.8023,0.1684,1.000
+104,Albinism / Melanism,pigmentation,0.3867,0.3161,1.000
+105,Biolum Intensity,biolum,0.6078,0.2111,0.592
+106,Biolum Hue,biolum,0.9198,0.0708,0.592
+107,Forehead Glyph Density,biolum,0.0570,0.4033,0.592
+108,Cheek Biolum Lines,biolum,0.0038,0.4048,0.592
+109,Neck Pulse Veins,biolum,0.1254,0.3798,0.592
+110,Biolum Pulse Speed,biolum,0.0000,0.0000,0.000
+111,Eigen-Identity 1,biolum,0.8475,0.1553,1.000
+112,Eigen-Identity 2,biolum,0.7367,0.1996,1.000
+113,Eigen-Identity 3,biolum,0.9094,0.1136,1.000
+114,Eigen-Identity 4,biolum,0.8517,0.1497,1.000
+115,Eigen-Identity 5,biolum,0.7186,0.2086,1.000
+116,Eigen-Identity 6,biolum,0.9209,0.1077,1.000
+117,Eigen-Identity 7,biolum,0.8386,0.1559,1.000
+118,Eigen-Identity 8,biolum,0.7305,0.1994,1.000
+119,Eigen-Identity 9,biolum,0.8657,0.1410,1.000

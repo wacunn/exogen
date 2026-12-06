@@ -1,0 +1,54 @@
+{
+  "kind": "hybrid_v2",
+  "faces": 40500,
+  "n_unseen_holdout_faces": 7000,
+  "metrics": {
+    "median_r2": 0.4298872947692871,
+    "mean_r2": 0.42523619532585144,
+    "section_mean_r2": {
+      "cranial": 0.5153,
+      "orbital": 0.4131,
+      "nasal": 0.2251,
+      "mandibular": 0.4002,
+      "appendages": 0.5132,
+      "epidermal": 0.3686,
+      "pigmentation": 0.433,
+      "biolum": 0.5411
+    },
+    "mae": 0.2941533923149109,
+    "mean_cat_accuracy": 0.9324142857142859,
+    "cat_accuracy": {
+      "eye_count": 0.991,
+      "eye_type": 0.8881428571428571,
+      "nose_type": 0.9827142857142858,
+      "mouth_type": 0.9437142857142857,
+      "ear_type": 0.8688571428571429,
+      "horn_type": 0.9981428571428571,
+      "tendril_type": 0.9964285714285714,
+      "integument": 0.8707142857142857,
+      "biolum_pattern": 0.8234285714285714,
+      "bust_type": 0.961
+    },
+    "mean_expr_r2": 0.4990578591823578,
+    "expr_r2_per_state": {
+      "flare": 0.5719,
+      "coil": 0.1132,
+      "flush": 0.3193,
+      "pallor": 0.6041,
+      "gular": 0.806,
+      "bristle": 0.4982,
+      "pinback": 0.5883,
+      "cant": 0.5316,
+      "trill": 0.3479,
+      "clench": 0.6101
+    },
+    "expr_overall_mae": 0.05269351229071617,
+    "expr_active_mae": 0.24881453812122345,
+    "pose_yaw_mae_deg": 1.2576028108596802,
+    "lighting_accuracy": 0.997,
+    "cross_condition_identity_r": 0.8486605539512867,
+    "dims_r2_over_0_8": 14,
+    "dims_r2_over_0_6": 39,
+    "dims_r2_under_0_3": 42
+  }
+}
