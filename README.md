@@ -34,6 +34,7 @@ Given `(vector, cats)`, `exogen` deforms a foveated 3D head mesh, places socket-
 
 ```
 exogen/latent.py            10 discrete traits, 120 continuous parameters, presets, and samplers
+exogen/morphometrics.py     32 gauge-invariant 3D craniofacial calipers & surface optical traits (`Median R^2 = 0.957`)
 exogen/expressions.py       10-state continuous expression space, action matrix, and dynamic envelopes
 exogen/geometry.py          3D head mesh, eye sockets, ears, horns, mandibles, tendrils, and neck shapes
 exogen/textures.py          3D spherical procedural albedo, bump, roughness, emission, and eye textures
@@ -55,6 +56,7 @@ scripts/live_monitor.py     local HTTP monitor streaming losses, matched reconst
 scripts/invert.py           image-to-parameter inversion, `--multiview`, `--refine`, and `--alienify` transfer
 scripts/causal_reconstruct.py causal `do(...)` frontalization, 3D rotation, emotion transfer, and GT benchmark
 scripts/compute_pixel_jacobian.py 120-D rendered pixel-Jacobian, 3D collinearity & identifiability baseline
+scripts/score_psych_biases.py 32-trait 3D morphometric calibration & paired de-attenuated human bias scorer
 scripts/multiview_benchmark.py multi-view Bayesian precision pooling benchmark (1 vs 2, 3, and 4 views)
 scripts/abs_benchmark.py    feedforward vs recurrent Analysis-by-Synthesis (`--refine`) benchmark
 scripts/evaluate_inversion.py standalone unseen High-LOD per-dim R^2 benchmark & Cycles demo-sheet evaluator
@@ -292,18 +294,33 @@ python scripts/causal_reconstruct.py --model models/inverse/encoder.pt \
   --metrics-out models/inverse/causal_counterfactual_metrics.json
 ```
 
-### Computational Psychophysics Suite: Physical Identifiability, Multi-View Pooling & Analysis-by-Synthesis
+### Computational Psychophysics Suite: Physical 3D Morphometrics, De-Attenuated Bias Scoring, Multi-View Pooling & Analysis-by-Synthesis
 
-All three extensions operate strictly on top of the frozen Set 3 weights (`models/inverse/encoder.pt`):
+All extensions operate strictly on top of the frozen Set 3 weights (`models/inverse/encoder.pt`):
 
-#### 1. 120-D Physical Pixel-Jacobian & Collinearity Baseline (`models/inverse/pixel_jacobian_120d.csv`)
+#### 1. Gauge-Invariant 3D Physical Morphometrics (`Median R² = 0.957`) & Paired De-Attenuated Bias Scoring (`exogen/morphometrics.py`, `scripts/score_psych_biases.py`)
+Because EXO-GEN's 120 sculpting sliders include collinear handles (e.g., 4 sliders stretching vertical head height, 4 pushing nasal projection, 3 modulating dermal lightness), raw slider `R²` (`0.610`) reflects authoring gauge freedom rather than 3D shape error (`3D head vertex XYZ R² = 0.907`, `UV skin albedo R² = 0.959`). Measuring **32 deterministic physical 3D calipers and surface optical traits** (`Head Height`, `Crown/Temple/Cheekbone/Jaw/Neck Width`, `Eye Diameter`, `Inter-Orbital Spacing`, `Nose/Brow/Chin Projection`, `Ear/Horn/Tendril Span`, `Skin Lightness/Opponent Color/Chroma/Gloss`, `Biolum Flux`) on the `2,500` unseen High-LOD holdout faces (`models/inverse/morphometric_calibration_32d.csv`) achieves **`Median R² = 0.957` (`Median r = 0.979`)**, with `20 / 32` traits above `R² = 0.90` and `30 / 32` above `R² = 0.71`.
+
+To score human perceptual or memory reconstruction biases without MMSE regression-to-the-mean artifacts, `scripts/score_psych_biases.py` passes **both** `stimulus_image` and `response_image` through the frozen encoder and normalizes by the held-out calibration slope `gamma_k` (`Delta_cal = (Phi(f(I_resp)) - Phi(f(I_stim))) / gamma_k`), achieving exact zero bias under the null hypothesis and `r = 0.947` (`RMSE = 0.094 SD`) bias-profile recovery across `300` unseen simulated trials (`models/inverse/bias_recovery_validation.json`):
+
+![32 Physical 3D Morphometrics R^2 and Simulated Human Bias Recovery](docs/morphometric_validity_and_bias_recovery.png)
+
+```bash
+# Score real participant (stimulus_image, response_image) trial pairs -> trial_level_biases.csv & group_bias_summary.csv
+python scripts/score_psych_biases.py --pairs-csv my_study_trials.csv --out results/psych_biases/
+
+# Reproduce the 2,500-face 32-trait morphometric calibration + 300-trial bias-recovery validation
+python scripts/score_psych_biases.py --fit-calibration --validate-bias-recovery 300 --workers 6
+```
+
+#### 2. 120-D Physical Pixel-Jacobian & Collinearity Baseline (`models/inverse/pixel_jacobian_120d.csv`)
 Finite-difference High-LOD perturbations (`v_d = -0.70` vs. `+0.70` across `2,856` paired renders in `scripts/compute_pixel_jacobian.py`) measure how strongly each parameter physically alters 2D RGB pixels (`rms_rgb`, `peak_p99_rgb`, `salient_area_frac`), 3D rotation parallax (`yaw30_to_frontal_ratio`), and 3D mesh Jacobian cosine collinearity (`max_mesh_collinear_cos` in `models/inverse/identifiability_report.json`):
 - Physical 2D signal energy correlates strongly with unseen recovery (`Spearman rho = 0.592`, `p < 1e-12`).
 - Quantifies exact physical ceilings for psychophysical regression covariates: e.g., posterior occlusion (`Occipital Protrusion`: `0.3%` area, `7.8x` `30°/0°` parallax), Z-depth foreshortening (`Eye Protrusion`: `2.3x` `30°/0°` parallax), and algebraically coupled cranial pairs whose combined variance reaches the Bayes-optimal ceiling (`Crown Tapering [5] + Parietal Bulge [7]`: `|cos| = 1.000`, `R² = 0.603 + 0.401 = 1.004`; `Vault Height [9] + Forehead Height [12]`: `|cos| = 1.000`, `R² = 0.849 + 0.193 = 1.041`).
 
 ![120-D Physical 2D Pixel Identifiability vs Unseen R^2](docs/identifiability_vs_r2.png)
 
-#### 2. Multi-View Bayesian Precision Pooling (`--multiview` / `invert_multiview`)
+#### 3. Multi-View Bayesian Precision Pooling (`--multiview` / `invert_multiview`)
 When stimuli include multiple angles or video frames of the same individual, `invert_multiview` (`scripts/invert.py`, benchmarked across `400` unseen identities / `1,600` renders in `models/inverse/multiview_metrics.json`) pools discrete bauplan log-posteriors and combines per-view continuous estimates via heteroscedastic precision `sigma_kd^-2` weighted by view-angle depth parallax:
 
 | Observation Condition (`400` Unseen Identities) | Median $R^2$ | Mean $R^2$ | Sagittal Depth-16 $R^2$ | Dims $R^2 > 0.60$ | Bauplan Acc |
@@ -314,7 +331,7 @@ When stimuli include multiple angles or video frames of the same individual, `in
 | 3-View Turntable Pool (`-28°, 0°, +28°`) | `0.623` | `0.572` | `0.390` | `63` | `97.1%` |
 | **4-View Multi-Angle Pool** | **`0.638`** | **`0.582`** | **`0.402`** | **`65`** | **`97.5%`** |
 
-#### 3. Recurrent Test-Time Analysis-by-Synthesis (`--refine` / `refine_inversion_abs`)
+#### 4. Recurrent Test-Time Analysis-by-Synthesis (`--refine` / `refine_inversion_abs`)
 Pairs the fast feedforward pass (`~19 ms` CPU/MPS ventral readout) with an optional `22`-step closed-loop forward-renderer pass (`~2.5 s` Eevee inner loop combining predictive-coding latent residual feedback and uncertainty-ranked coordinate search, anchored to `N(mu_0, sigma_0^2)`). Across `16` unseen oblique expressive subjects (`8` Cycles path-traced OOD + `8` Eevee in `models/inverse/abs_refinement_metrics.json`):
 
 | Inference Mode (`16` Unseen Oblique + Expressive Subjects) | Active Latent $r$ | Yaw MAE | Matched PSNR | Matched FG $r$ | Unseen `0°` Face-On PSNR | Face-On FG $r$ |

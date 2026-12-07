@@ -1,0 +1,349 @@
+{
+  "n_simulated_trials": 300,
+  "naive_unpaired_rmse_sd": 0.1111,
+  "paired_calibrated_rmse_sd": 0.0942,
+  "naive_unpaired_profile_r": 0.9081,
+  "paired_calibrated_profile_r": 0.9465,
+  "per_trait": [
+    {
+      "trait": "head_height",
+      "label": "Total 3D Head Height",
+      "true_bias_sd": 0.2676,
+      "naive_est_sd": 0.233,
+      "paired_calibrated_est_sd": 0.2514,
+      "se_sd": 0.015,
+      "t_stat": 16.72,
+      "p_val": 0.0
+    },
+    {
+      "trait": "crown_width",
+      "label": "Parietal / Crown 3D Width",
+      "true_bias_sd": 0.0204,
+      "naive_est_sd": -0.0162,
+      "paired_calibrated_est_sd": -0.0063,
+      "se_sd": 0.0178,
+      "t_stat": -0.355,
+      "p_val": 0.722787
+    },
+    {
+      "trait": "temple_width",
+      "label": "Bitemporal Upper-Face Width",
+      "true_bias_sd": 0.0032,
+      "naive_est_sd": -0.0132,
+      "paired_calibrated_est_sd": -0.0251,
+      "se_sd": 0.0172,
+      "t_stat": -1.457,
+      "p_val": 0.145186
+    },
+    {
+      "trait": "cheekbone_width",
+      "label": "Bizygomatic Midface Width",
+      "true_bias_sd": -0.0039,
+      "naive_est_sd": -0.0148,
+      "paired_calibrated_est_sd": -0.034,
+      "se_sd": 0.0173,
+      "t_stat": -1.967,
+      "p_val": 0.04917
+    },
+    {
+      "trait": "jaw_width",
+      "label": "Bigonial Mandibular Width",
+      "true_bias_sd": -0.0832,
+      "naive_est_sd": -0.091,
+      "paired_calibrated_est_sd": -0.0962,
+      "se_sd": 0.0174,
+      "t_stat": -5.519,
+      "p_val": 0.0
+    },
+    {
+      "trait": "neck_width",
+      "label": "Cervical Neck Width",
+      "true_bias_sd": -0.0073,
+      "naive_est_sd": -0.0162,
+      "paired_calibrated_est_sd": -0.0099,
+      "se_sd": 0.0048,
+      "t_stat": -2.072,
+      "p_val": 0.038269
+    },
+    {
+      "trait": "forehead_depth",
+      "label": "Anterior Forehead Depth",
+      "true_bias_sd": 0.1362,
+      "naive_est_sd": 0.0178,
+      "paired_calibrated_est_sd": 0.1375,
+      "se_sd": 0.0345,
+      "t_stat": 3.983,
+      "p_val": 6.8e-05
+    },
+    {
+      "trait": "sagittal_crest",
+      "label": "Sagittal Crest Elevation",
+      "true_bias_sd": 0.0283,
+      "naive_est_sd": -0.0301,
+      "paired_calibrated_est_sd": 0.0434,
+      "se_sd": 0.0208,
+      "t_stat": 2.086,
+      "p_val": 0.03698
+    },
+    {
+      "trait": "cranial_asymmetry",
+      "label": "Bilateral Cranial Asymmetry",
+      "true_bias_sd": 0.0875,
+      "naive_est_sd": -0.0106,
+      "paired_calibrated_est_sd": 0.0919,
+      "se_sd": 0.0434,
+      "t_stat": 2.118,
+      "p_val": 0.034142
+    },
+    {
+      "trait": "brow_projection",
+      "label": "Supraorbital Brow Projection",
+      "true_bias_sd": 0.0116,
+      "naive_est_sd": -0.0775,
+      "paired_calibrated_est_sd": -0.0521,
+      "se_sd": 0.0257,
+      "t_stat": -2.029,
+      "p_val": 0.04248
+    },
+    {
+      "trait": "eye_diameter",
+      "label": "Primary Ocular Diameter",
+      "true_bias_sd": 0.3926,
+      "naive_est_sd": 0.363,
+      "paired_calibrated_est_sd": 0.3544,
+      "se_sd": 0.0182,
+      "t_stat": 19.446,
+      "p_val": 0.0
+    },
+    {
+      "trait": "inter_orbital_dist",
+      "label": "Inter-Orbital 3D Spacing",
+      "true_bias_sd": 0.0004,
+      "naive_est_sd": -0.0034,
+      "paired_calibrated_est_sd": 0.0027,
+      "se_sd": 0.0111,
+      "t_stat": 0.246,
+      "p_val": 0.805431
+    },
+    {
+      "trait": "canthal_tilt",
+      "label": "Palpebral Canthal Slant",
+      "true_bias_sd": 0.0051,
+      "naive_est_sd": -0.0089,
+      "paired_calibrated_est_sd": -0.0064,
+      "se_sd": 0.0392,
+      "t_stat": -0.164,
+      "p_val": 0.869624
+    },
+    {
+      "trait": "iris_luminance",
+      "label": "Iris Reflectance Luminance",
+      "true_bias_sd": -0.0549,
+      "naive_est_sd": 0.0912,
+      "paired_calibrated_est_sd": 0.0272,
+      "se_sd": 0.0372,
+      "t_stat": 0.732,
+      "p_val": 0.464452
+    },
+    {
+      "trait": "sclera_luminance",
+      "label": "Scleral Reflectance Luminance",
+      "true_bias_sd": -0.0143,
+      "naive_est_sd": 0.031,
+      "paired_calibrated_est_sd": 0.0121,
+      "se_sd": 0.0232,
+      "t_stat": 0.521,
+      "p_val": 0.602322
+    },
+    {
+      "trait": "nose_projection",
+      "label": "Midface / Nasal 3D Projection",
+      "true_bias_sd": 0.1529,
+      "naive_est_sd": 0.0183,
+      "paired_calibrated_est_sd": 0.0549,
+      "se_sd": 0.0114,
+      "t_stat": 4.829,
+      "p_val": 1e-06
+    },
+    {
+      "trait": "naris_span",
+      "label": "Naris / Olfactory Span",
+      "true_bias_sd": 0.0036,
+      "naive_est_sd": 0.0606,
+      "paired_calibrated_est_sd": 0.0152,
+      "se_sd": 0.0292,
+      "t_stat": 0.522,
+      "p_val": 0.601724
+    },
+    {
+      "trait": "oral_width",
+      "label": "Oral / Mandibular Span",
+      "true_bias_sd": 0.0017,
+      "naive_est_sd": 0.0574,
+      "paired_calibrated_est_sd": 0.0318,
+      "se_sd": 0.0191,
+      "t_stat": 1.667,
+      "p_val": 0.095581
+    },
+    {
+      "trait": "chin_projection",
+      "label": "Mental / Chin 3D Projection",
+      "true_bias_sd": 0.0563,
+      "naive_est_sd": 0.0034,
+      "paired_calibrated_est_sd": -0.0369,
+      "se_sd": 0.0248,
+      "t_stat": -1.485,
+      "p_val": 0.137587
+    },
+    {
+      "trait": "ear_span",
+      "label": "Lateral Ear / Frill Span",
+      "true_bias_sd": 0.0087,
+      "naive_est_sd": -0.0241,
+      "paired_calibrated_est_sd": -0.0008,
+      "se_sd": 0.0099,
+      "t_stat": -0.079,
+      "p_val": 0.937005
+    },
+    {
+      "trait": "horn_extent",
+      "label": "Cranial Horn 3D Extent",
+      "true_bias_sd": 0.0436,
+      "naive_est_sd": 0.0716,
+      "paired_calibrated_est_sd": 0.0414,
+      "se_sd": 0.0049,
+      "t_stat": 8.478,
+      "p_val": 0.0
+    },
+    {
+      "trait": "tendril_extent",
+      "label": "Sensory Tendril / Spine Reach",
+      "true_bias_sd": -0.0095,
+      "naive_est_sd": -0.0089,
+      "paired_calibrated_est_sd": -0.0083,
+      "se_sd": 0.0022,
+      "t_stat": -3.797,
+      "p_val": 0.000147
+    },
+    {
+      "trait": "skin_luminance",
+      "label": "Dermal Lightness (Mean RGB)",
+      "true_bias_sd": -0.0361,
+      "naive_est_sd": -0.0077,
+      "paired_calibrated_est_sd": -0.0419,
+      "se_sd": 0.0214,
+      "t_stat": -1.956,
+      "p_val": 0.050481
+    },
+    {
+      "trait": "skin_red_green",
+      "label": "Dermal Red-Green Opponent",
+      "true_bias_sd": -0.0478,
+      "naive_est_sd": -0.0569,
+      "paired_calibrated_est_sd": -0.0478,
+      "se_sd": 0.0301,
+      "t_stat": -1.589,
+      "p_val": 0.112098
+    },
+    {
+      "trait": "skin_blue_yellow",
+      "label": "Dermal Blue-Yellow Opponent",
+      "true_bias_sd": -0.0852,
+      "naive_est_sd": -0.086,
+      "paired_calibrated_est_sd": -0.0825,
+      "se_sd": 0.0246,
+      "t_stat": -3.357,
+      "p_val": 0.000789
+    },
+    {
+      "trait": "skin_chroma",
+      "label": "Dermal Chromatic Saturation",
+      "true_bias_sd": 0.4338,
+      "naive_est_sd": 0.4079,
+      "paired_calibrated_est_sd": 0.4138,
+      "se_sd": 0.022,
+      "t_stat": 18.792,
+      "p_val": 0.0
+    },
+    {
+      "trait": "mottling_contrast",
+      "label": "Regional Mottling Contrast",
+      "true_bias_sd": 0.1553,
+      "naive_est_sd": 0.0785,
+      "paired_calibrated_est_sd": 0.1449,
+      "se_sd": 0.0373,
+      "t_stat": 3.888,
+      "p_val": 0.000101
+    },
+    {
+      "trait": "dorsal_ventral_grad",
+      "label": "Dorsal-Ventral Tone Gradient",
+      "true_bias_sd": 0.0092,
+      "naive_est_sd": 0.0003,
+      "paired_calibrated_est_sd": -0.0062,
+      "se_sd": 0.0281,
+      "t_stat": -0.221,
+      "p_val": 0.825171
+    },
+    {
+      "trait": "surface_gloss",
+      "label": "Specular / Clearcoat Gloss",
+      "true_bias_sd": 0.0113,
+      "naive_est_sd": -0.0259,
+      "paired_calibrated_est_sd": -0.0093,
+      "se_sd": 0.0137,
+      "t_stat": -0.685,
+      "p_val": 0.493546
+    },
+    {
+      "trait": "iridescent_metallic",
+      "label": "Iridescent & Metallic Sheen",
+      "true_bias_sd": 0.0222,
+      "naive_est_sd": -0.0042,
+      "paired_calibrated_est_sd": 0.0246,
+      "se_sd": 0.0195,
+      "t_stat": 1.257,
+      "p_val": 0.208804
+    },
+    {
+      "trait": "dermal_bump_relief",
+      "label": "Dermal Macro/Micro Relief",
+      "true_bias_sd": 0.0449,
+      "naive_est_sd": -0.0693,
+      "paired_calibrated_est_sd": 0.0703,
+      "se_sd": 0.0447,
+      "t_stat": 1.573,
+      "p_val": 0.115763
+    },
+    {
+      "trait": "biolum_flux",
+      "label": "Bioluminescent Radiant Flux",
+      "true_bias_sd": -0.0006,
+      "naive_est_sd": -0.045,
+      "paired_calibrated_est_sd": 0.0047,
+      "se_sd": 0.0124,
+      "t_stat": 0.376,
+      "p_val": 0.706944
+    },
+    {
+      "trait": "expr:flare",
+      "label": "Expression: Flare",
+      "true_bias_sd": 1.1437,
+      "naive_est_sd": 0.5942,
+      "paired_calibrated_est_sd": 0.6299,
+      "se_sd": 0.0488,
+      "t_stat": 12.903,
+      "p_val": 0.0
+    },
+    {
+      "trait": "expr:gular",
+      "label": "Expression: Gular",
+      "true_bias_sd": 0.1183,
+      "naive_est_sd": 0.1509,
+      "paired_calibrated_est_sd": 0.1169,
+      "se_sd": 0.0174,
+      "t_stat": 6.71,
+      "p_val": 0.0
+    }
+  ]
+}

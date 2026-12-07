@@ -1,4 +1,13 @@
 """EXO-GEN: hybrid 10-categorical + 120-continuous parametric alien face generator."""
+from .morphometrics import (
+    MORPHOMETRIC_DOMAINS,
+    MORPHOMETRIC_LABELS,
+    MORPHOMETRIC_NAMES,
+    MORPHOMETRIC_SPECS,
+    N_MORPHOMETRICS,
+    measure_morphometrics,
+    measure_morphometrics_dict,
+)
 from .expressions import (
     EXPRESSION_DESCRIPTIONS,
     EXPRESSION_LABELS,
@@ -49,9 +58,14 @@ __all__ = [
     "EXPRESSION_SPECS",
     "HEURISTIC_DIMS",
     "INDIVIDUAL_DIMS",
+    "MORPHOMETRIC_DOMAINS",
+    "MORPHOMETRIC_LABELS",
+    "MORPHOMETRIC_NAMES",
+    "MORPHOMETRIC_SPECS",
     "N_CATS",
     "N_DIMS",
     "N_EXPRESSIONS",
+    "N_MORPHOMETRICS",
     "RenderSettings",
     "SPECIES",
     "SPECIES_NAMES",
@@ -60,6 +74,8 @@ __all__ = [
     "expression_envelope",
     "gpu_available",
     "indices_to_cats",
+    "measure_morphometrics",
+    "measure_morphometrics_dict",
     "normalize_cats",
     "normalize_expr",
     "observability_mask",

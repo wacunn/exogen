@@ -1,0 +1,33 @@
+idx,trait,label,domain,active_frac,pop_mean,pop_sd,r2,pearson_r,calib_slope_gamma,meas_noise_sd
+0,head_height,Total 3D Head Height,cranial,1.0,2.77398,0.21162,0.9807,0.9907,0.972,0.02823
+1,crown_width,Parietal / Crown 3D Width,cranial,1.0,1.50525,0.16065,0.9726,0.9873,0.9591,0.02477
+2,temple_width,Bitemporal Upper-Face Width,cranial,1.0,1.54537,0.15932,0.9738,0.9872,0.9647,0.02482
+3,cheekbone_width,Bizygomatic Midface Width,cranial,1.0,1.53987,0.15967,0.9741,0.9872,0.9658,0.02494
+4,jaw_width,Bigonial Mandibular Width,mandibular,1.0,1.39564,0.15694,0.9716,0.9861,0.9618,0.02543
+5,neck_width,Cervical Neck Width,mandibular,1.0,1.52703,0.3627,0.9956,0.9978,0.9933,0.02389
+6,forehead_depth,Anterior Forehead Depth,cranial,1.0,0.34232,0.02319,0.7149,0.8504,0.7256,0.01041
+7,sagittal_crest,Sagittal Crest Elevation,cranial,1.0,0.03879,0.0497,0.9418,0.9729,0.9598,0.01133
+8,cranial_asymmetry,Bilateral Cranial Asymmetry,cranial,1.0,0.00489,0.0074,0.7477,0.8685,0.7541,0.00318
+9,brow_projection,Supraorbital Brow Projection,orbital,1.0,0.8901,0.06311,0.8428,0.9191,0.8377,0.02266
+10,eye_diameter,Primary Ocular Diameter,orbital,0.883,1.95712,0.50342,0.9584,0.9793,0.9595,0.09974
+11,inter_orbital_dist,Inter-Orbital 3D Spacing,orbital,0.799,0.49055,0.15241,0.9579,0.9788,0.9693,0.03091
+12,canthal_tilt,Palpebral Canthal Slant,orbital,0.799,0.08457,0.51569,0.6305,0.7942,0.619,0.24422
+13,iris_luminance,Iris Reflectance Luminance,orbital,0.591,0.47336,0.1342,0.7736,0.8882,0.8879,0.06165
+14,sclera_luminance,Scleral Reflectance Luminance,orbital,0.591,0.27466,0.14127,0.8838,0.9406,0.9075,0.04627
+15,nose_projection,Midface / Nasal 3D Projection,nasal,1.0,0.99643,0.2227,0.9566,0.979,0.9528,0.04413
+16,naris_span,Naris / Olfactory Span,nasal,0.671,0.15139,0.05276,0.7984,0.8944,0.821,0.02166
+17,oral_width,Oral / Mandibular Span,mandibular,0.822,0.33286,0.13855,0.8713,0.934,0.9004,0.04774
+18,chin_projection,Mental / Chin 3D Projection,mandibular,1.0,0.85534,0.07854,0.8268,0.9115,0.8773,0.03109
+19,ear_span,Lateral Ear / Frill Span,appendages,1.0,0.21863,0.28147,0.9845,0.9926,0.9702,0.03339
+20,horn_extent,Cranial Horn 3D Extent,appendages,1.0,0.29711,0.37791,0.9781,0.9896,1.0047,0.05519
+21,tendril_extent,Sensory Tendril / Spine Reach,appendages,1.0,0.37775,0.3716,0.9954,0.9977,0.9926,0.02512
+22,skin_luminance,Dermal Lightness (Mean RGB),pigmentation,1.0,0.3689,0.12653,0.9686,0.9845,0.9876,0.02227
+23,skin_red_green,Dermal Red-Green Opponent,pigmentation,1.0,-0.03899,0.15226,0.9787,0.9895,0.9985,0.02222
+24,skin_blue_yellow,Dermal Blue-Yellow Opponent,pigmentation,1.0,-0.02319,0.15507,0.9878,0.9939,0.9991,0.01713
+25,skin_chroma,Dermal Chromatic Saturation,pigmentation,1.0,0.08628,0.04781,0.9684,0.9843,0.975,0.00836
+26,mottling_contrast,Regional Mottling Contrast,pigmentation,1.0,0.02349,0.00827,0.7893,0.8915,0.836,0.00351
+27,dorsal_ventral_grad,Dorsal-Ventral Tone Gradient,pigmentation,1.0,-0.01622,0.04018,0.8936,0.9455,0.9116,0.01262
+28,surface_gloss,Specular / Clearcoat Gloss,epidermal,1.0,0.82313,0.21897,0.9564,0.9782,0.9723,0.04516
+29,iridescent_metallic,Iridescent & Metallic Sheen,epidermal,1.0,0.42635,0.3294,0.9654,0.984,0.9665,0.05773
+30,dermal_bump_relief,Dermal Macro/Micro Relief,epidermal,1.0,0.03626,0.02395,0.5302,0.7758,0.5602,0.01091
+31,biolum_flux,Bioluminescent Radiant Flux,biolum,1.0,0.01753,0.044,0.9274,0.9769,0.8032,0.00773
