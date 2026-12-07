@@ -1,0 +1,106 @@
+{
+  "model": "/Users/wil/Documents/GitHub/exogen/models/inverse/encoder.pt",
+  "n_unseen_identities": 400,
+  "conditions": {
+    "1_view_oblique": {
+      "median_r2": 0.5021,
+      "mean_r2": 0.4759,
+      "depth16_mean_r2": 0.3176,
+      "oral6_mean_r2": 0.153,
+      "dims_r2_over_0_8": 18,
+      "dims_r2_over_0_6": 42,
+      "dims_r2_under_0_1": 17,
+      "mean_cat_accuracy": 0.9532,
+      "section_mean_r2": {
+        "appendages": 0.5804,
+        "biolum": 0.5849,
+        "cranial": 0.5207,
+        "epidermal": 0.4282,
+        "mandibular": 0.465,
+        "nasal": 0.2588,
+        "orbital": 0.4736,
+        "pigmentation": 0.503
+      }
+    },
+    "1_view_frontal": {
+      "median_r2": 0.6096,
+      "mean_r2": 0.561,
+      "depth16_mean_r2": 0.3697,
+      "oral6_mean_r2": 0.1836,
+      "dims_r2_over_0_8": 31,
+      "dims_r2_over_0_6": 61,
+      "dims_r2_under_0_1": 9,
+      "mean_cat_accuracy": 0.9637,
+      "section_mean_r2": {
+        "appendages": 0.6772,
+        "biolum": 0.6886,
+        "cranial": 0.5945,
+        "epidermal": 0.488,
+        "mandibular": 0.5327,
+        "nasal": 0.3993,
+        "orbital": 0.561,
+        "pigmentation": 0.5553
+      }
+    },
+    "2_view_0_28": {
+      "median_r2": 0.6332,
+      "mean_r2": 0.5684,
+      "depth16_mean_r2": 0.3806,
+      "oral6_mean_r2": 0.2013,
+      "dims_r2_over_0_8": 33,
+      "dims_r2_over_0_6": 61,
+      "dims_r2_under_0_1": 10,
+      "mean_cat_accuracy": 0.9718,
+      "section_mean_r2": {
+        "appendages": 0.6826,
+        "biolum": 0.695,
+        "cranial": 0.6118,
+        "epidermal": 0.4998,
+        "mandibular": 0.5449,
+        "nasal": 0.3902,
+        "orbital": 0.5678,
+        "pigmentation": 0.5636
+      }
+    },
+    "3_view_turntable": {
+      "median_r2": 0.6233,
+      "mean_r2": 0.5721,
+      "depth16_mean_r2": 0.3895,
+      "oral6_mean_r2": 0.2087,
+      "dims_r2_over_0_8": 33,
+      "dims_r2_over_0_6": 63,
+      "dims_r2_under_0_1": 10,
+      "mean_cat_accuracy": 0.9712,
+      "section_mean_r2": {
+        "appendages": 0.6842,
+        "biolum": 0.7005,
+        "cranial": 0.6153,
+        "epidermal": 0.5057,
+        "mandibular": 0.5528,
+        "nasal": 0.3863,
+        "orbital": 0.5694,
+        "pigmentation": 0.5715
+      }
+    },
+    "4_view_pooled": {
+      "median_r2": 0.6384,
+      "mean_r2": 0.5821,
+      "depth16_mean_r2": 0.4024,
+      "oral6_mean_r2": 0.2085,
+      "dims_r2_over_0_8": 36,
+      "dims_r2_over_0_6": 65,
+      "dims_r2_under_0_1": 9,
+      "mean_cat_accuracy": 0.975,
+      "section_mean_r2": {
+        "appendages": 0.7033,
+        "biolum": 0.7127,
+        "cranial": 0.621,
+        "epidermal": 0.5108,
+        "mandibular": 0.5604,
+        "nasal": 0.3993,
+        "orbital": 0.5802,
+        "pigmentation": 0.578
+      }
+    }
+  }
+}

@@ -23,8 +23,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
+import tempfile
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(SCRIPT_DIR, ".."))
@@ -40,9 +42,11 @@ from exogen.latent import (
     CAT_OPTIONS,
     DIM_NAMES,
     INDIVIDUAL_DIMS,
+    N_DIMS,
     SPECIES_NAMES,
     _sync_vector_with_cats,
     infer_cats_from_vector,
+    observability_mask,
     sample_genome,
 )
 from exogen.render import LIGHT_PRESET_NAMES
@@ -52,6 +56,22 @@ DEFAULT_ALIENIFY_SPECIES = ["spire", "horned", "saurian", "abyss"]
 
 # Extended personal likeness indices: INDIVIDUAL_DIMS + primary eye size (15), brow overhang (24), jaw width (45)
 HUMAN_LIKENESS_DIMS = sorted(set(INDIVIDUAL_DIMS) | {24, 45})
+
+# View-angle & expression geometry priors for multi-view precision pooling
+SAGITTAL_DEPTH_DIMS = [1, 10, 11, 17, 24, 28, 30, 33, 36, 38, 39, 40, 43, 46, 65, 67]
+BILATERAL_FRONTAL_DIMS = [3, 6, 16, 18, 31, 37, 41, 42, 45, 47, 49, 50, 51, 56]
+EXPR_SENSITIVE_DIMS = [21, 25, 26, 48, 50, 55, 58, 98]
+
+# Deterministic geometric/shading traits eligible for Phase-B coordinate Analysis-by-Synthesis
+STRUCTURAL_REFINE_DIMS = [
+    0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 12, 13, 14,
+    15, 16, 17, 18, 21, 22, 23, 24, 25, 26, 28, 29,
+    30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 44,
+    45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
+    60, 61, 62, 63, 64, 65, 66, 67, 68, 70, 71, 73, 74,
+    84, 85, 86, 87, 88, 90, 91, 92, 96, 97, 98, 104, 105, 106,
+    111, 112, 113, 114, 115, 116, 117, 118, 119,
+]
 
 
 def load(model_path: str, dev: torch.device | None = None):
@@ -202,6 +222,341 @@ def invert_full(
 def invert(model, ck, img: Image.Image) -> np.ndarray:
     """Backward-compatible helper returning the 120-D numpy vector."""
     return invert_full(model, ck, img)["vector"]
+
+
+def invert_multiview(
+    model,
+    ck,
+    images: list[Image.Image],
+    center_crop: bool = True,
+    portrait_framing: bool = False,
+) -> dict:
+    """Bayesian multi-view & multi-frame precision pooling across K views of the same subject.
+
+    Combines per-view discrete bauplan log-posteriors with heteroscedastic inverse-variance precision
+    (`sigma_kd^-2`) modulated by physical view-angle parallax (`SAGITTAL_DEPTH_DIMS` weighted up on
+    oblique views; `BILATERAL_FRONTAL_DIMS` weighted up on frontal views; `EXPR_SENSITIVE_DIMS`
+    weighted up on calmer frames).
+    """
+    if not images:
+        raise ValueError("invert_multiview requires at least 1 image")
+    if len(images) == 1:
+        res1 = invert_full(model, ck, images[0], center_crop=center_crop, portrait_framing=portrait_framing)
+        res1["n_views"] = 1
+        res1["per_view"] = [dict(pose_deg=res1["pose_deg"], lighting=res1["lighting"], top_expressions=res1["top_expressions"])]
+        return res1
+
+    dev = ck.get("_device", torch.device("cpu"))
+    sz = ck["size"]
+    kind = ck.get("kind")
+    if kind not in ("hybrid_v2", "hybrid_v2_foveal"):
+        per = [invert_full(model, ck, im, center_crop=center_crop, portrait_framing=portrait_framing) for im in images]
+        v_mean = np.clip(np.mean([p["vector"] for p in per], axis=0), -1.0, 1.0).astype(np.float32)
+        out0 = dict(per[0])
+        out0["vector"] = v_mean
+        out0["n_views"] = len(images)
+        return out0
+
+    xs = []
+    for im in images:
+        src = _center_square_crop(im.convert("RGB"), portrait_framing=portrait_framing) if center_crop else im.convert("RGB")
+        rsz = src.resize((sz, sz), Image.BILINEAR)
+        xs.append(np.asarray(rsz, dtype=np.float32).transpose(2, 0, 1) / 255.0)
+    xb = torch.from_numpy(np.stack(xs, axis=0)).to(dev)
+
+    with torch.no_grad():
+        out = model.forward_dict(xb)
+
+    K = len(images)
+    mus = np.clip(out["mu"].cpu().numpy(), -1.0, 1.0).astype(np.float32)          # (K, 120)
+    vars_ = torch.exp(out["logvar"]).cpu().numpy().astype(np.float32)               # (K, 120)
+    exprs = np.clip(out["expr"].cpu().numpy(), 0.0, 1.0).astype(np.float32)        # (K, 10)
+    poses_n = out["pose_norm"].cpu().numpy().astype(np.float32)                    # (K, 3)
+    l_probs_all = torch.softmax(out["light_logits"], dim=-1).cpu().numpy()         # (K, 4)
+
+    # 1. Discrete bauplan log-posterior pooling
+    cats, cat_probs = {}, {}
+    for ci, cid in enumerate(CAT_NAMES):
+        log_p = torch.log_softmax(out["cat_logits"][ci], dim=-1).cpu().numpy()      # (K, C_i)
+        pooled_lp = log_p.mean(axis=0)
+        pooled_lp -= pooled_lp.max()
+        probs = np.exp(pooled_lp)
+        probs /= probs.sum()
+        opts = CAT_OPTIONS[cid]
+        cats[cid] = opts[int(probs.argmax())]
+        cat_probs[cid] = {opts[j]: round(float(probs[j]), 4) for j in range(len(opts))}
+
+    # 2. Heteroscedastic + view-geometry precision pooling for 120-D morphology
+    tau = 1.0 / (vars_ + 0.015)                                                     # (K, 120)
+    geom_w = np.ones((K, N_DIMS), dtype=np.float32)
+    per_view_meta = []
+    frontal_idx = 0
+    best_abs_yaw = 1e9
+
+    for k in range(K):
+        yaw_k = float(np.clip(poses_n[k, 0] * 30.0, -45.0, 45.0))
+        pitch_k = float(np.clip(poses_n[k, 1] * 15.0, -25.0, 25.0))
+        roll_k = float(np.clip(poses_n[k, 2] * 10.0, -20.0, 20.0))
+        if abs(yaw_k) < best_abs_yaw:
+            best_abs_yaw = abs(yaw_k)
+            frontal_idx = k
+
+        abs_yaw = abs(yaw_k)
+        depth_boost = 1.0 + 1.35 * min(1.0, abs_yaw / 28.0)
+        front_boost = 0.55 + 0.65 * math.cos(math.radians(min(45.0, abs_yaw)))
+        emax = float(exprs[k].max())
+        calm_boost = 1.0 / (1.0 + 0.85 * emax)
+
+        geom_w[k, SAGITTAL_DEPTH_DIMS] *= depth_boost
+        geom_w[k, BILATERAL_FRONTAL_DIMS] *= front_boost
+        geom_w[k, EXPR_SENSITIVE_DIMS] *= calm_boost
+
+        top_ek = [f"{EXPRESSION_NAMES[i]}:{exprs[k, i]:.2f}" for i in np.argsort(-exprs[k]) if exprs[k, i] >= 0.12][:3]
+        per_view_meta.append(
+            dict(
+                pose_deg=dict(yaw=round(yaw_k, 2), pitch=round(pitch_k, 2), roll=round(roll_k, 2)),
+                lighting=LIGHT_PRESET_NAMES[int(l_probs_all[k].argmax())],
+                top_expressions=top_ek,
+            )
+        )
+
+    eff_w = tau * geom_w
+    vec_mv = np.clip((eff_w * mus).sum(axis=0) / np.maximum(1e-8, eff_w.sum(axis=0)), -1.0, 1.0).astype(np.float32)
+    sigma_mv = (1.0 / np.sqrt(np.maximum(1e-8, tau.sum(axis=0)))).astype(np.float32)
+
+    ref_e = exprs[frontal_idx]
+    expr_dict = {EXPRESSION_NAMES[i]: round(float(ref_e[i]), 4) for i in range(N_EXPRESSIONS)}
+    top_expr = [f"{EXPRESSION_NAMES[i]}:{ref_e[i]:.2f}" for i in np.argsort(-ref_e) if ref_e[i] >= 0.12][:3]
+
+    return dict(
+        vector=vec_mv,
+        uncertainty=sigma_mv,
+        cats=cats,
+        cat_probs=cat_probs,
+        expression=ref_e,
+        expression_dict=expr_dict,
+        top_expressions=top_expr,
+        pose_deg=per_view_meta[frontal_idx]["pose_deg"],
+        lighting=per_view_meta[frontal_idx]["lighting"],
+        n_views=K,
+        per_view=per_view_meta,
+    )
+
+
+def _abs_objective(
+    ren_im: Image.Image,
+    obs_arr: np.ndarray,
+    obs_fg: np.ndarray,
+    obs_gx: np.ndarray,
+    obs_gy: np.ndarray,
+    v_cand: np.ndarray,
+    v_init: np.ndarray,
+    sigma_init: np.ndarray,
+    mask_act: np.ndarray,
+    model,
+    ck: dict,
+    e_obs_enc: np.ndarray,
+    p_obs_enc: np.ndarray,
+) -> tuple[float, dict]:
+    """Domain-robust Analysis-by-Synthesis loss combining silhouette IoU, foreground RGB+gradient L1,
+    deep encoder perceptual consistency, and heteroscedastic Gaussian MAP prior."""
+    sz = obs_arr.shape[0]
+    if ren_im.size != (sz, sz):
+        ren_im = ren_im.resize((sz, sz), Image.BILINEAR)
+    r = np.asarray(ren_im.convert("RGB"), dtype=np.float32) / 255.0
+
+    corners_r = np.concatenate([r[:6, :6].reshape(-1, 3), r[:6, -6:].reshape(-1, 3)], axis=0)
+    bg_r = np.median(corners_r, axis=0)[None, None, :]
+    fg_r = np.linalg.norm(r - bg_r, axis=-1) > 0.042
+
+    union = obs_fg | fg_r
+    inter = obs_fg & fg_r
+    iou = float(inter.sum() / max(1, union.sum()))
+    sil_loss = 1.0 - iou
+
+    if union.sum() > 32:
+        fg_rgb_l1 = float(np.abs(r[union] - obs_arr[union]).mean())
+    else:
+        fg_rgb_l1 = float(np.abs(r - obs_arr).mean())
+
+    rgx = r[:, 1:, :] - r[:, :-1, :]
+    rgy = r[1:, :, :] - r[:-1, :, :]
+    grad_l1 = 0.5 * (float(np.abs(rgx - obs_gx).mean()) + float(np.abs(rgy - obs_gy).mean()))
+
+    syn_inv = invert_full(model, ck, ren_im, center_crop=False)
+    v_syn = syn_inv["vector"]
+    e_syn = syn_inv["expression"]
+    p_syn = np.array([syn_inv["pose_deg"]["yaw"] / 30.0, syn_inv["pose_deg"]["pitch"] / 15.0, syn_inv["pose_deg"]["roll"] / 10.0], dtype=np.float32)
+
+    feat_v = float(np.sum(mask_act * ((v_syn - v_init) ** 2)) / max(1.0, float(mask_act.sum())))
+    feat_e = float(np.mean((e_syn - e_obs_enc) ** 2))
+    feat_p = float(np.mean((p_syn - p_obs_enc) ** 2))
+    feat_loss = feat_v + 0.50 * feat_e + 0.30 * feat_p
+
+    prior_z = mask_act * (((v_cand - v_init) / np.maximum(0.16, sigma_init)) ** 2)
+    prior_loss = float(prior_z.sum() / max(1.0, float(mask_act.sum())))
+
+    total = 1.35 * fg_rgb_l1 + 1.80 * grad_l1 + 0.65 * sil_loss + 0.55 * feat_loss + 0.025 * prior_loss
+    return total, syn_inv
+
+
+def refine_inversion_abs(
+    model,
+    ck: dict,
+    target_img: Image.Image,
+    init_res: dict,
+    renderer,
+    steps: int = 22,
+    portrait_framing: bool = False,
+) -> dict:
+    """Two-stage Recurrent Analysis-by-Synthesis (`--refine`) on top of frozen feedforward Pass 1:
+      - Stage A (Predictive-Coding Residual Feedback): iteratively feeds `Render(theta_t)` back through
+        the encoder to cancel pose-expression-morphology cross-talk and Eevee/Cycles domain shift across
+        all 133 variables simultaneously in 4-6 renders.
+      - Stage B (Uncertainty-Ranked Coordinate Search): tests local steps along the highest-uncertainty
+        observable geometric/shading traits, accepting strictly monotonic objective improvements.
+    """
+    src_crop = _center_square_crop(target_img.convert("RGB"), portrait_framing=portrait_framing)
+    sz = renderer.s.size
+    obs_rsz = src_crop.resize((sz, sz), Image.BILINEAR)
+    obs_arr = np.asarray(obs_rsz, dtype=np.float32) / 255.0
+
+    corners_o = np.concatenate([obs_arr[:6, :6].reshape(-1, 3), obs_arr[:6, -6:].reshape(-1, 3)], axis=0)
+    bg_obs_srgb = np.median(corners_o, axis=0)
+    obs_fg = np.linalg.norm(obs_arr - bg_obs_srgb[None, None, :], axis=-1) > 0.042
+    obs_gx = obs_arr[:, 1:, :] - obs_arr[:, :-1, :]
+    obs_gy = obs_arr[1:, :, :] - obs_arr[:-1, :, :]
+
+    # Approximate linear background from corner sRGB so edge anti-aliasing matches closely
+    bg_lin = tuple(float(np.clip((c ** 2.2) * 0.80, 0.01, 0.22)) for c in bg_obs_srgb)
+
+    v0 = init_res["vector"].copy()
+    cats = dict(init_res["cats"])
+    sigma0 = (
+        init_res["uncertainty"].copy()
+        if init_res.get("uncertainty") is not None
+        else np.full(N_DIMS, 0.30, dtype=np.float32)
+    )
+    mask_act = (observability_mask(v0, cats) > 0.5).astype(np.float32)
+    e0 = init_res["expression"].copy()
+    p0_deg = dict(init_res["pose_deg"])
+    p0_norm = np.array([p0_deg["yaw"] / 30.0, p0_deg["pitch"] / 15.0, p0_deg["roll"] / 10.0], dtype=np.float32)
+
+    v_best = v0.copy()
+    e_best = e0.copy()
+    p_best = dict(p0_deg)
+    light_best = init_res["lighting"]
+    img_ext = ".jpg" if renderer.s.file_format.upper() in ("JPG", "JPEG") else ".png"
+
+    n_renders = 0
+    accepted = 0
+
+    with tempfile.TemporaryDirectory() as td:
+        def _eval_cand(vc: np.ndarray, ec: np.ndarray, pc: dict, lc: str) -> tuple[float, dict]:
+            nonlocal n_renders
+            fp = os.path.join(td, f"abs_{n_renders:03d}{img_ext}")
+            n_renders += 1
+            renderer.render(
+                vc, fp,
+                yaw_deg=pc["yaw"], pitch_deg=pc["pitch"], roll_deg=pc["roll"],
+                cats=cats, expr=ec, lighting=lc, background=bg_lin,
+            )
+            im_c = Image.open(fp).convert("RGB")
+            return _abs_objective(
+                im_c, obs_arr, obs_fg, obs_gx, obs_gy,
+                vc, v0, sigma0, mask_act, model, ck, e0, p0_norm,
+            )
+
+        best_loss, best_syn = _eval_cand(v_best, e_best, p_best, light_best)
+        init_loss = best_loss
+
+        # Stage A: Closed-loop Predictive-Coding latent residual updates (all 133 variables in parallel)
+        n_pc = min(5, max(2, steps // 4))
+        for t in range(n_pc):
+            alpha = 0.62 * (0.76 ** t)
+            dv = mask_act * (v0 - best_syn["vector"])
+            de = e0 - best_syn["expression"]
+            dp_yaw = p0_deg["yaw"] - best_syn["pose_deg"]["yaw"]
+            dp_pitch = p0_deg["pitch"] - best_syn["pose_deg"]["pitch"]
+            dp_roll = p0_deg["roll"] - best_syn["pose_deg"]["roll"]
+
+            step_ok = False
+            for scale in (1.0, 0.45):
+                a_eff = alpha * scale
+                vc = np.clip(v_best + a_eff * dv, -1.0, 1.0).astype(np.float32)
+                ec = np.clip(e_best + a_eff * de, 0.0, 1.0).astype(np.float32)
+                pc = dict(
+                    yaw=round(float(np.clip(p_best["yaw"] + a_eff * dp_yaw, -45.0, 45.0)), 2),
+                    pitch=round(float(np.clip(p_best["pitch"] + a_eff * dp_pitch, -25.0, 25.0)), 2),
+                    roll=round(float(np.clip(p_best["roll"] + a_eff * dp_roll, -20.0, 20.0)), 2),
+                )
+                loss_c, syn_c = _eval_cand(vc, ec, pc, light_best)
+                if loss_c + 1e-5 < best_loss:
+                    v_best, e_best, p_best = vc, ec, pc
+                    best_loss, best_syn = loss_c, syn_c
+                    accepted += 1
+                    step_ok = True
+                    break
+            if not step_ok:
+                break
+
+        # Stage B: Uncertainty-ranked coordinate refinement on visible structural traits + fine pose
+        elig_dims = [
+            d for d in STRUCTURAL_REFINE_DIMS
+            if mask_act[d] > 0.5 and sigma0[d] >= 0.14
+        ]
+        # Rank by moderate-to-high posterior uncertainty where visual contour sensitivity is strong
+        elig_dims.sort(key=lambda d: float(sigma0[d]) * (0.65 if d in (17, 28, 48, 55, 58, 98) else 1.0), reverse=True)
+
+        # Fine yaw check (+/- 0.9 deg) if budget permits
+        for dyaw in (+0.9, -0.9):
+            if n_renders >= steps:
+                break
+            pc = dict(p_best, yaw=round(float(np.clip(p_best["yaw"] + dyaw, -45.0, 45.0)), 2))
+            loss_c, syn_c = _eval_cand(v_best, e_best, pc, light_best)
+            if loss_c + 1e-5 < best_loss:
+                p_best, best_loss, best_syn = pc, loss_c, syn_c
+                accepted += 1
+                break
+
+        for d in elig_dims:
+            if n_renders >= steps:
+                break
+            delta = float(np.clip(0.42 * sigma0[d], 0.08, 0.24))
+            # Use residual hint from `best_syn` to test the more promising sign first
+            hint = float(v0[d] - best_syn["vector"][d])
+            signs = (+1.0, -1.0) if hint >= 0.0 else (-1.0, +1.0)
+            for sgn in signs:
+                if n_renders >= steps:
+                    break
+                vc = v_best.copy()
+                vc[d] = float(np.clip(vc[d] + sgn * delta, -1.0, 1.0))
+                loss_c, syn_c = _eval_cand(vc, e_best, p_best, light_best)
+                if loss_c + 1e-5 < best_loss:
+                    v_best, best_loss, best_syn = vc, loss_c, syn_c
+                    accepted += 1
+                    break
+
+    expr_dict = {EXPRESSION_NAMES[i]: round(float(e_best[i]), 4) for i in range(N_EXPRESSIONS)}
+    top_expr = [f"{EXPRESSION_NAMES[i]}:{e_best[i]:.2f}" for i in np.argsort(-e_best) if e_best[i] >= 0.12][:3]
+
+    out = dict(init_res)
+    out.update(
+        vector=v_best,
+        expression=e_best,
+        expression_dict=expr_dict,
+        top_expressions=top_expr,
+        pose_deg=p_best,
+        lighting=light_best,
+        abs_refinement=dict(
+            initial_loss=round(float(init_loss), 5),
+            final_loss=round(float(best_loss), 5),
+            accepted_steps=accepted,
+            total_renders=n_renders,
+            vector_delta_l2=round(float(np.linalg.norm(v_best - v0)), 4),
+        ),
+    )
+    return out
 
 
 def alienify_genome(
@@ -494,6 +849,17 @@ if __name__ == "__main__":
         action="store_true",
         help="synthesize a 3D turntable + counterfactual expression animated .gif from each single 2D input image",
     )
+    ap.add_argument(
+        "--multiview",
+        action="store_true",
+        help="treat all `--images` as multiple views/frames of ONE subject and fuse via Bayesian precision pooling",
+    )
+    ap.add_argument(
+        "--refine",
+        action="store_true",
+        help="run recurrent test-time Analysis-by-Synthesis refinement using the 3D forward renderer",
+    )
+    ap.add_argument("--refine-steps", type=int, default=22, help="max forward-render budget per face when --refine is set")
     ap.add_argument("--render-size", type=int, default=384)
     ap.add_argument("--samples", type=int, default=24)
     ap.add_argument("--engine", default="CYCLES", choices=["CYCLES", "EEVEE"])
@@ -515,7 +881,7 @@ if __name__ == "__main__":
         raw_exprs = a.novel_expressions if len(a.novel_expressions) > 0 else ["flare", "gular", "cant", "clench"]
         novel_exprs = [parse_expr_spec(s) for s in raw_exprs]
 
-    needs_render = bool(a.rerender or alien_species or a.frontalize or novel_poses or novel_exprs or a.turntable_gif)
+    needs_render = bool(a.rerender or alien_species or a.frontalize or novel_poses or novel_exprs or a.turntable_gif or a.refine)
 
     os.makedirs(a.out, exist_ok=True)
     model, ck = load(a.model)
@@ -534,12 +900,19 @@ if __name__ == "__main__":
         )
 
     sheet_rows = []
-    for p in a.images:
-        src_img = Image.open(p)
-        res = invert_full(model, ck, src_img, portrait_framing=a.human_portrait)
+    if a.multiview:
+        mv_imgs = [Image.open(p) for p in a.images]
+        mv_res = invert_multiview(model, ck, mv_imgs, portrait_framing=a.human_portrait)
+        work_items = [(a.images[0], mv_imgs[0], mv_res, "multiview_pooled")]
+    else:
+        work_items = [(p, Image.open(p), None, os.path.splitext(os.path.basename(p))[0]) for p in a.images]
+
+    for p, src_img, pre_res, stem in work_items:
+        res = pre_res if pre_res is not None else invert_full(model, ck, src_img, portrait_framing=a.human_portrait)
+        if a.refine and r is not None and not a.human_portrait:
+            res = refine_inversion_abs(model, ck, src_img, res, r, steps=a.refine_steps, portrait_framing=a.human_portrait)
         v, cats, expr = res["vector"], res["cats"], res["expression"]
         pose = res["pose_deg"]
-        stem = os.path.splitext(os.path.basename(p))[0]
 
         np.save(os.path.join(a.out, f"{stem}.npy"), v)
         notable_dims = sorted(

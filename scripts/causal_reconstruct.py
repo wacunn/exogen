@@ -71,9 +71,11 @@ from invert import (
     _load_font,
     alienify_genome,
     invert_full,
+    invert_multiview,
     load,
     parse_expr_spec,
     parse_pose_spec,
+    refine_inversion_abs,
     render_causal_turntable_gif,
     save_labeled_sheet,
 )
@@ -158,13 +160,20 @@ def run_raw_images_mode(
     sheet_rows: list[list[tuple[Image.Image, str, str]]] = []
     manifest = []
 
-    for img_path in a.images:
-        src_raw = Image.open(img_path).convert("RGB")
+    if a.multiview and len(a.images) > 1:
+        mv_imgs = [Image.open(p).convert("RGB") for p in a.images]
+        mv_res = invert_multiview(model, ck, mv_imgs, portrait_framing=a.human_portrait)
+        img_jobs = [(a.images[0], mv_imgs[0], mv_res, "multiview_pooled")]
+    else:
+        img_jobs = [(p, Image.open(p).convert("RGB"), None, os.path.splitext(os.path.basename(p))[0]) for p in a.images]
+
+    for img_path, src_raw, pre_res, stem in img_jobs:
         src_crop = _center_square_crop(src_raw, portrait_framing=a.human_portrait)
-        res = invert_full(model, ck, src_raw, portrait_framing=a.human_portrait)
+        res = pre_res if pre_res is not None else invert_full(model, ck, src_raw, portrait_framing=a.human_portrait)
+        if a.refine and not a.human_portrait:
+            res = refine_inversion_abs(model, ck, src_raw, res, renderer, steps=a.refine_steps, portrait_framing=a.human_portrait)
         v_hat, c_hat, e_hat = res["vector"], res["cats"], res["expression"]
         p_hat, l_hat = res["pose_deg"], res["lighting"]
-        stem = os.path.splitext(os.path.basename(img_path))[0]
 
         expr_summary = ", ".join(res["top_expressions"][:2]) if res["top_expressions"] else "neutral"
         row: list[tuple[Image.Image, str, str]] = [
@@ -460,8 +469,10 @@ def run_verify_unseen(
             )
             im_in = Image.open(fp_in).convert("RGB")
 
-            # 2. Invert from ONLY that single oblique expressive image
+            # 2. Invert from ONLY that single oblique expressive image (plus optional --refine AbS)
             inv = invert_full(model, ck, im_in, center_crop=False)
+            if a.refine:
+                inv = refine_inversion_abs(model, ck, im_in, inv, renderer, steps=a.refine_steps, portrait_framing=False)
             v_hat, c_hat, e_hat = inv["vector"], inv["cats"], inv["expression"]
             p_hat, l_hat = inv["pose_deg"], inv["lighting"]
 
@@ -723,6 +734,9 @@ def main():
     ap.add_argument("--novel-poses", nargs="*", default=["-28,2", "+28,2"], help="target 3D rotations 'yaw,pitch[,roll]'")
     ap.add_argument("--novel-expressions", nargs="*", default=["flare", "gular", "cant", "clench"], help="target expressions 'name[:intensity]'")
     ap.add_argument("--turntable-gif", action="store_true", help="render animated 3D turntable + emotion GIF per input image")
+    ap.add_argument("--multiview", action="store_true", help="fuse multiple `--images` of the same subject via Bayesian precision pooling")
+    ap.add_argument("--refine", action="store_true", help="run recurrent test-time Analysis-by-Synthesis refinement")
+    ap.add_argument("--refine-steps", type=int, default=22, help="max forward renders per subject when --refine is set")
     ap.add_argument("--sheet", default=None, help="output comparison sheet path for --images mode")
     ap.add_argument("--out", default="out_causal")
 

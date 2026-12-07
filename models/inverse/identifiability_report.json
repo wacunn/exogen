@@ -1,0 +1,89 @@
+{
+  "pearson_r_log_sig_vs_set3": 0.5534,
+  "spearman_rho_sig_vs_set3": 0.592,
+  "multivariate_fit_r": 0.5937,
+  "variance_explained_by_pixel_snr": 0.3525,
+  "logistic_1d_a": 2.035452112375085,
+  "logistic_1d_b": 3.7798433468795554,
+  "regime_counts": {
+    "coupled_collinear_basis": 10,
+    "occluded_or_subpixel": 24,
+    "well_identified": 78,
+    "stochastic_microtexture_or_expression_masked": 5,
+    "bauplan_sparse": 1,
+    "depth_foreshortened": 1,
+    "temporal_inert_in_stills": 1
+  },
+  "top_collinear_pairs": [
+    {
+      "dim": 5,
+      "name": "Crown Tapering",
+      "partner": "[7] Parietal Bulge",
+      "abs_cos": 1.0,
+      "set3_r2": 0.6026
+    },
+    {
+      "dim": 7,
+      "name": "Parietal Bulge",
+      "partner": "[5] Crown Tapering",
+      "abs_cos": 1.0,
+      "set3_r2": 0.4014
+    },
+    {
+      "dim": 9,
+      "name": "Vault Height",
+      "partner": "[12] Forehead Height",
+      "abs_cos": 0.9999,
+      "set3_r2": 0.8486
+    },
+    {
+      "dim": 12,
+      "name": "Forehead Height",
+      "partner": "[9] Vault Height",
+      "abs_cos": 0.9999,
+      "set3_r2": 0.1926
+    },
+    {
+      "dim": 30,
+      "name": "Nose Bridge Height",
+      "partner": "[43] Nasal Crest",
+      "abs_cos": 0.9999,
+      "set3_r2": 0.3633
+    },
+    {
+      "dim": 43,
+      "name": "Nasal Crest",
+      "partner": "[30] Nose Bridge Height",
+      "abs_cos": 0.9999,
+      "set3_r2": 0.0847
+    },
+    {
+      "dim": 77,
+      "name": "Skin Furrow / Age",
+      "partner": "[82] Subdermal Ridges",
+      "abs_cos": 0.9995,
+      "set3_r2": 0.4298
+    },
+    {
+      "dim": 82,
+      "name": "Subdermal Ridges",
+      "partner": "[77] Skin Furrow / Age",
+      "abs_cos": 0.9995,
+      "set3_r2": 0.4369
+    },
+    {
+      "dim": 76,
+      "name": "Chitinous Plating",
+      "partner": "[89] Armor Segmentation",
+      "abs_cos": 0.9644,
+      "set3_r2": 0.5919
+    },
+    {
+      "dim": 89,
+      "name": "Armor Segmentation",
+      "partner": "[76] Chitinous Plating",
+      "abs_cos": 0.9644,
+      "set3_r2": 0.4529
+    }
+  ]
+}

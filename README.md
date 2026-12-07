@@ -52,8 +52,11 @@ scripts/train_inverse.py    HybridEncoderV2 & HybridEncoderV2Foveal inverse netw
 scripts/train_continual_v2.py continual replay trainer with anchor replay and zero-leakage holdout isolation
 scripts/train_set3_highlod.py dual-scale foveal 320x320 continual trainer targeting fine micro-anatomy
 scripts/live_monitor.py     local HTTP monitor streaming losses, matched reconstructions, and causal cards
-scripts/invert.py           image-to-parameter inversion, causal re-posing/emotions, and `--alienify` transfer
+scripts/invert.py           image-to-parameter inversion, `--multiview`, `--refine`, and `--alienify` transfer
 scripts/causal_reconstruct.py causal `do(...)` frontalization, 3D rotation, emotion transfer, and GT benchmark
+scripts/compute_pixel_jacobian.py 120-D rendered pixel-Jacobian, 3D collinearity & identifiability baseline
+scripts/multiview_benchmark.py multi-view Bayesian precision pooling benchmark (1 vs 2, 3, and 4 views)
+scripts/abs_benchmark.py    feedforward vs recurrent Analysis-by-Synthesis (`--refine`) benchmark
 scripts/evaluate_inversion.py standalone unseen High-LOD per-dim R^2 benchmark & Cycles demo-sheet evaluator
 scripts/alienify.py         one-command portrait-to-alien CLI (direct readout, xenotype twins, optional GIF)
 scripts/reproduce_set3_pipeline.sh end-to-end 3-stage training (Set 1 -> Set 2 -> Set 3) & causal benchmark
@@ -287,6 +290,53 @@ python scripts/causal_reconstruct.py --model models/inverse/encoder.pt \
   --showcase-out docs/causal_counterfactual_demo.jpg \
   --turntable-out docs/causal_turntable.gif \
   --metrics-out models/inverse/causal_counterfactual_metrics.json
+```
+
+### Computational Psychophysics Suite: Physical Identifiability, Multi-View Pooling & Analysis-by-Synthesis
+
+All three extensions operate strictly on top of the frozen Set 3 weights (`models/inverse/encoder.pt`):
+
+#### 1. 120-D Physical Pixel-Jacobian & Collinearity Baseline (`models/inverse/pixel_jacobian_120d.csv`)
+Finite-difference High-LOD perturbations (`v_d = -0.70` vs. `+0.70` across `2,856` paired renders in `scripts/compute_pixel_jacobian.py`) measure how strongly each parameter physically alters 2D RGB pixels (`rms_rgb`, `peak_p99_rgb`, `salient_area_frac`), 3D rotation parallax (`yaw30_to_frontal_ratio`), and 3D mesh Jacobian cosine collinearity (`max_mesh_collinear_cos` in `models/inverse/identifiability_report.json`):
+- Physical 2D signal energy correlates strongly with unseen recovery (`Spearman rho = 0.592`, `p < 1e-12`).
+- Quantifies exact physical ceilings for psychophysical regression covariates: e.g., posterior occlusion (`Occipital Protrusion`: `0.3%` area, `7.8x` `30°/0°` parallax), Z-depth foreshortening (`Eye Protrusion`: `2.3x` `30°/0°` parallax), and algebraically coupled cranial pairs whose combined variance reaches the Bayes-optimal ceiling (`Crown Tapering [5] + Parietal Bulge [7]`: `|cos| = 1.000`, `R² = 0.603 + 0.401 = 1.004`; `Vault Height [9] + Forehead Height [12]`: `|cos| = 1.000`, `R² = 0.849 + 0.193 = 1.041`).
+
+![120-D Physical 2D Pixel Identifiability vs Unseen R^2](docs/identifiability_vs_r2.png)
+
+#### 2. Multi-View Bayesian Precision Pooling (`--multiview` / `invert_multiview`)
+When stimuli include multiple angles or video frames of the same individual, `invert_multiview` (`scripts/invert.py`, benchmarked across `400` unseen identities / `1,600` renders in `models/inverse/multiview_metrics.json`) pools discrete bauplan log-posteriors and combines per-view continuous estimates via heteroscedastic precision `sigma_kd^-2` weighted by view-angle depth parallax:
+
+| Observation Condition (`400` Unseen Identities) | Median $R^2$ | Mean $R^2$ | Sagittal Depth-16 $R^2$ | Dims $R^2 > 0.60$ | Bauplan Acc |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Single Oblique Expressive View (`-28°`) | `0.502` | `0.476` | `0.318` | `42` | `95.3%` |
+| Single Frontal View (`0°`) | `0.610` | `0.561` | `0.370` | `61` | `96.4%` |
+| 2-View Precision Pool (`0°` + `+28°`) | `0.633` | `0.568` | `0.381` | `61` | `97.2%` |
+| 3-View Turntable Pool (`-28°, 0°, +28°`) | `0.623` | `0.572` | `0.390` | `63` | `97.1%` |
+| **4-View Multi-Angle Pool** | **`0.638`** | **`0.582`** | **`0.402`** | **`65`** | **`97.5%`** |
+
+#### 3. Recurrent Test-Time Analysis-by-Synthesis (`--refine` / `refine_inversion_abs`)
+Pairs the fast feedforward pass (`~19 ms` CPU/MPS ventral readout) with an optional `22`-step closed-loop forward-renderer pass (`~2.5 s` Eevee inner loop combining predictive-coding latent residual feedback and uncertainty-ranked coordinate search, anchored to `N(mu_0, sigma_0^2)`). Across `16` unseen oblique expressive subjects (`8` Cycles path-traced OOD + `8` Eevee in `models/inverse/abs_refinement_metrics.json`):
+
+| Inference Mode (`16` Unseen Oblique + Expressive Subjects) | Active Latent $r$ | Yaw MAE | Matched PSNR | Matched FG $r$ | Unseen `0°` Face-On PSNR | Face-On FG $r$ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Pass 1: Feedforward Only** (`invert_full`) | `0.744` | `1.24°` | `23.33 dB` | `0.781` | `24.57 dB` | `0.841` |
+| **Pass 2: Feedforward + Recurrent AbS** (`--refine`) | **`0.772`** | **`0.70°`** | **`26.13 dB`** | **`0.864`** | **`26.46 dB`** | **`0.884`** |
+
+![Feedforward Pass vs Recurrent Analysis-by-Synthesis Refinement](docs/analysis_by_synthesis_demo.jpg)
+
+```bash
+# Multi-view precision pooling across 2+ angles/frames of the same subject
+python scripts/invert.py --model models/inverse/encoder.pt \
+  --images subj_left28.png subj_front0.png subj_right28.png --multiview --rerender --frontalize --out out_mv/
+
+# Single-image inversion + recurrent Analysis-by-Synthesis refinement (`--refine`) + causal frontalization
+python scripts/causal_reconstruct.py --model models/inverse/encoder.pt \
+  --images stim_01.png --refine --refine-steps 22 --out out_abs/
+
+# Reproduce the 120-D pixel-Jacobian table, 400-ID multi-view benchmark, and 16-subject AbS benchmark
+python scripts/compute_pixel_jacobian.py --workers 6
+python scripts/multiview_benchmark.py --n-identities 400 --workers 6
+python scripts/abs_benchmark.py --n-subjects 16 --refine-steps 22
 ```
 
 ### Inverting Images & Alienifying Human Portraits

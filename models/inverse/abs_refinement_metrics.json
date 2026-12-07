@@ -1,0 +1,86 @@
+{
+  "model": "/Users/wil/Documents/GitHub/exogen/models/inverse/encoder.pt",
+  "n_subjects": 16,
+  "refine_steps": 22,
+  "mean_feedforward_ms": 19.25,
+  "mean_abs_sec": 2.47,
+  "mean_accepted_steps": 7.5,
+  "overall": {
+    "feedforward": {
+      "latent_r": 0.7443,
+      "latent_mae": 0.2474,
+      "yaw_err_deg": 1.2406,
+      "expr_mae": 0.0497,
+      "matched_psnr_db": 23.3308,
+      "matched_fg_r": 0.7809,
+      "matched_iou": 0.9244,
+      "faceon_psnr_db": 24.5663,
+      "faceon_fg_r": 0.841,
+      "faceon_iou": 0.9348
+    },
+    "abs_refined": {
+      "latent_r": 0.7721,
+      "latent_mae": 0.2279,
+      "yaw_err_deg": 0.7031,
+      "expr_mae": 0.0437,
+      "matched_psnr_db": 26.1329,
+      "matched_fg_r": 0.8638,
+      "matched_iou": 0.9438,
+      "faceon_psnr_db": 26.4575,
+      "faceon_fg_r": 0.8837,
+      "faceon_iou": 0.9476
+    }
+  },
+  "cycles_ood_targets": {
+    "feedforward": {
+      "latent_r": 0.7349,
+      "latent_mae": 0.2494,
+      "yaw_err_deg": 1.055,
+      "expr_mae": 0.0575,
+      "matched_psnr_db": 23.1846,
+      "matched_fg_r": 0.7516,
+      "matched_iou": 0.9137,
+      "faceon_psnr_db": 24.3442,
+      "faceon_fg_r": 0.8192,
+      "faceon_iou": 0.9223
+    },
+    "abs_refined": {
+      "latent_r": 0.7455,
+      "latent_mae": 0.2407,
+      "yaw_err_deg": 0.5862,
+      "expr_mae": 0.0499,
+      "matched_psnr_db": 25.3701,
+      "matched_fg_r": 0.826,
+      "matched_iou": 0.9278,
+      "faceon_psnr_db": 25.419,
+      "faceon_fg_r": 0.8475,
+      "faceon_iou": 0.9305
+    }
+  },
+  "eevee_targets": {
+    "feedforward": {
+      "latent_r": 0.7537,
+      "latent_mae": 0.2453,
+      "yaw_err_deg": 1.4263,
+      "expr_mae": 0.0419,
+      "matched_psnr_db": 23.477,
+      "matched_fg_r": 0.8102,
+      "matched_iou": 0.9351,
+      "faceon_psnr_db": 24.7882,
+      "faceon_fg_r": 0.8627,
+      "faceon_iou": 0.9472
+    },
+    "abs_refined": {
+      "latent_r": 0.7986,
+      "latent_mae": 0.215,
+      "yaw_err_deg": 0.82,
+      "expr_mae": 0.0374,
+      "matched_psnr_db": 26.8957,
+      "matched_fg_r": 0.9017,
+      "matched_iou": 0.9597,
+      "faceon_psnr_db": 27.496,
+      "faceon_fg_r": 0.9198,
+      "faceon_iou": 0.9648
+    }
+  }
+}
